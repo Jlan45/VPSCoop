@@ -142,6 +142,9 @@ html.light .text-amber-200 {
 html.light .text-violet-300 {
   color: #6d28d9 !important;
 }
+html.light .bg-violet-600\/25 {
+  background-color: rgba(124, 58, 237, 0.1) !important;
+}
 html.light .text-red-300,
 html.light .text-red-200 {
   color: #b91c1c !important;

@@ -47,6 +47,7 @@ const ImportModal = lazy(() => import('./components/ImportModal').then((m) => ({
 const TailscaleModal = lazy(() => import('./components/TailscaleModal').then((m) => ({ default: m.TailscaleModal })));
 const BackupModal = lazy(() => import('./components/BackupModal').then((m) => ({ default: m.BackupModal })));
 const McpModal = lazy(() => import('./components/McpModal').then((m) => ({ default: m.McpModal })));
+const AgentDrawer = lazy(() => import('./components/AgentDrawer').then((m) => ({ default: m.AgentDrawer })));
 const NetworkModal = lazy(() => import('./components/NetworkModal').then((m) => ({ default: m.NetworkModal })));
 const UpgradeModal = lazy(() => import('./components/UpgradeModal').then((m) => ({ default: m.UpgradeModal })));
 
@@ -81,6 +82,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeInfo, setUpgradeInfo] = useState<any>(null);
   const [networkHost, setNetworkHost] = useState<Host | null>(null);
@@ -707,6 +709,15 @@ export default function App() {
           <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
+              onClick={() => setAgentOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-300 transition hover:bg-violet-500/25"
+              title="打开内置 AI 运维助理 (pi)"
+            >
+              <Bot className="h-3.5 w-3.5" />
+              <span>AI 助理</span>
+            </button>
+            <button
+              type="button"
               onClick={handleQuickCopyMcp}
               className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300 transition hover:bg-sky-500/20"
               title="一键复制随机派生的 HTTP MCP 接入配置"
@@ -1309,6 +1320,13 @@ export default function App() {
         />
 
         <McpModal open={mcpOpen} onClose={() => setMcpOpen(false)} />
+
+        <AgentDrawer
+          open={agentOpen}
+          onClose={() => setAgentOpen(false)}
+          hosts={hosts}
+          onHostsChanged={fetchHosts}
+        />
 
         <UpgradeModal
           open={upgradeOpen}

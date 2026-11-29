@@ -23,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"vpscoop/internal/agent"
 	"vpscoop/internal/backup"
 	"vpscoop/internal/crypto"
 	"vpscoop/internal/importer"
@@ -43,6 +44,7 @@ type Server struct {
 	dataDir       string
 	sessionSecret []byte
 	sshMgr        *sshclient.Manager
+	agentMgr      *agent.Manager
 	onRestart     func(execPath string)
 }
 
@@ -60,6 +62,7 @@ func NewServer(s *store.Store, dataDir string) *Server {
 		dataDir:       dataDir,
 		sessionSecret: sec,
 		sshMgr:        sshclient.NewManager(),
+		agentMgr:      agent.NewManager(dataDir),
 	}
 }
 
@@ -206,11 +209,14 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/workspace/tabs", s.requireInit(s.handleGetWorkspaceTabs))
 	mux.HandleFunc("PUT /api/workspace/tabs", s.requireInit(s.handleSaveWorkspaceTabs))
 
-	mcpHandler := mcp.NewHTTPHandler(func() *store.Store {
+	mux.HandleFunc("GET /api/agent/status", s.requireInit(s.handleAgentStatus))
+	mux.HandleFunc("GET /api/ws/agent", s.requireInit(s.handleAgentWS))
+
+	mcpHandler := mcp.NewHTTPHandlerWithDataDir(func() *store.Store {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		return s.store
-	})
+	}, s.dataDir)
 	mux.Handle("/mcp", s.requireMCPAuth(mcpHandler))
 }
 

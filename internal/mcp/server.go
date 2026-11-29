@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -40,8 +43,23 @@ func errResult(msg string) (*sdkmcp.CallToolResult, any, error) {
 	}, nil, nil
 }
 
+func defaultDataDir() string {
+	if d := os.Getenv("VPSCOOP_DATA_DIR"); d != "" {
+		return d
+	}
+	return "./data"
+}
+
 // NewSDKServer builds an official MCP SDK Server wired with all VPSCoop tools.
 func NewSDKServer(st *store.Store) *sdkmcp.Server {
+	return NewSDKServerWithDataDir(st, defaultDataDir())
+}
+
+// NewSDKServerWithDataDir builds an official MCP SDK Server wired with all VPSCoop tools and dataDir for invoice files.
+func NewSDKServerWithDataDir(st *store.Store, dataDir string) *sdkmcp.Server {
+	if dataDir == "" {
+		dataDir = defaultDataDir()
+	}
 	s := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "vpscoop-mcp",
 		Version: "1.0.0",
@@ -467,6 +485,168 @@ func NewSDKServer(st *store.Store) *sdkmcp.Server {
 		return textResult(jsonText(rep))
 	})
 
+	type updateHostArgs struct {
+		HostID       string    `json:"hostId" jsonschema:"Host ID to update"`
+		Name         *string   `json:"name,omitempty" jsonschema:"Display name"`
+		GroupName    *string   `json:"groupName,omitempty" jsonschema:"Group name"`
+		Provider     *string   `json:"provider,omitempty" jsonschema:"VPS provider"`
+		Region       *string   `json:"region,omitempty" jsonschema:"Region / datacenter"`
+		Host         *string   `json:"host,omitempty" jsonschema:"IP address or domain"`
+		Port         *int      `json:"port,omitempty" jsonschema:"SSH port"`
+		Username     *string   `json:"username,omitempty" jsonschema:"SSH user"`
+		Cost         *float64  `json:"cost,omitempty" jsonschema:"Billing cost"`
+		Currency     *string   `json:"currency,omitempty" jsonschema:"USD, CNY, EUR, GBP, JPY"`
+		BillingCycle *string   `json:"billingCycle,omitempty" jsonschema:"monthly, quarterly, semiannual, annual, biennial, triennial, onetime"`
+		ExpiresAt    *string   `json:"expiresAt,omitempty" jsonschema:"Expiration date YYYY-MM-DD"`
+		PurchasedAt  *string   `json:"purchasedAt,omitempty" jsonschema:"Purchase date YYYY-MM-DD"`
+		Specs        *string   `json:"specs,omitempty" jsonschema:"Hardware specs summary"`
+		Tags         *[]string `json:"tags,omitempty" jsonschema:"Tags list (replaces existing tags when provided)"`
+		Notes        *string   `json:"notes,omitempty" jsonschema:"Notes"`
+	}
+	sdkmcp.AddTool(s, &sdkmcp.Tool{
+		Name:        "update_host",
+		Description: "Partially update an existing VPS host's metadata, billing, tags, or notes without altering omitted fields or SSH credentials.",
+	}, func(ctx context.Context, req *sdkmcp.CallToolRequest, args updateHostArgs) (*sdkmcp.CallToolResult, any, error) {
+		if strings.TrimSpace(args.HostID) == "" {
+			return errResult("hostId is required")
+		}
+		cur, err := st.GetHostWithSecrets(args.HostID)
+		if err != nil {
+			return errResult(err.Error())
+		}
+		in := store.HostInput{
+			Name:         cur.Name,
+			GroupName:    cur.GroupName,
+			Provider:     cur.Provider,
+			Region:       cur.Region,
+			Host:         cur.Host.Host,
+			Port:         cur.Port,
+			Endpoints:    cur.Endpoints,
+			Username:     cur.Username,
+			AuthType:     cur.AuthType,
+			KeyID:        cur.KeyID,
+			Cost:         cur.Cost,
+			Currency:     cur.Currency,
+			BillingCycle: cur.BillingCycle,
+			ExpiresAt:    cur.ExpiresAt,
+			PurchasedAt:  cur.PurchasedAt,
+			Specs:        cur.Specs,
+			Tags:         cur.Tags,
+			Notes:        cur.Notes,
+		}
+		if args.Name != nil {
+			in.Name = *args.Name
+		}
+		if args.GroupName != nil {
+			in.GroupName = *args.GroupName
+		}
+		if args.Provider != nil {
+			in.Provider = *args.Provider
+		}
+		if args.Region != nil {
+			in.Region = *args.Region
+		}
+		if args.Host != nil {
+			in.Host = *args.Host
+		}
+		if args.Port != nil {
+			in.Port = *args.Port
+		}
+		if args.Username != nil {
+			in.Username = *args.Username
+		}
+		if args.Cost != nil {
+			in.Cost = *args.Cost
+		}
+		if args.Currency != nil {
+			in.Currency = *args.Currency
+		}
+		if args.BillingCycle != nil {
+			in.BillingCycle = *args.BillingCycle
+		}
+		if args.ExpiresAt != nil {
+			in.ExpiresAt = *args.ExpiresAt
+		}
+		if args.PurchasedAt != nil {
+			in.PurchasedAt = *args.PurchasedAt
+		}
+		if args.Specs != nil {
+			in.Specs = *args.Specs
+		}
+		if args.Tags != nil {
+			in.Tags = *args.Tags
+		}
+		if args.Notes != nil {
+			in.Notes = *args.Notes
+		}
+		updated, err := st.UpdateHost(args.HostID, in)
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return textResult(jsonText(updated))
+	})
+
+	type listInvoicesArgs struct {
+		HostID string `json:"hostId,omitempty" jsonschema:"Optional Host ID to filter invoices"`
+	}
+	sdkmcp.AddTool(s, &sdkmcp.Tool{
+		Name:        "list_invoices",
+		Description: "List uploaded invoices/receipts for a host (or all hosts if hostId is omitted).",
+	}, func(ctx context.Context, req *sdkmcp.CallToolRequest, args listInvoicesArgs) (*sdkmcp.CallToolResult, any, error) {
+		list, err := st.ListInvoices(args.HostID)
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return textResult(jsonText(list))
+	})
+
+	type readInvoiceArgs struct {
+		InvoiceID string `json:"invoiceId" jsonschema:"Invoice ID"`
+	}
+	sdkmcp.AddTool(s, &sdkmcp.Tool{
+		Name:        "read_invoice",
+		Description: "Read an uploaded invoice file (returns image content for images, or extracted text for PDF/text invoices) along with invoice metadata.",
+	}, func(ctx context.Context, req *sdkmcp.CallToolRequest, args readInvoiceArgs) (*sdkmcp.CallToolResult, any, error) {
+		if strings.TrimSpace(args.InvoiceID) == "" {
+			return errResult("invoiceId is required")
+		}
+		inv, err := st.GetInvoice(args.InvoiceID)
+		if err != nil {
+			return errResult(err.Error())
+		}
+		fullPath := filepath.Join(dataDir, "invoices", inv.StoragePath)
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			return errResult(fmt.Sprintf("read invoice file failed: %v", err))
+		}
+		mime := strings.ToLower(inv.MimeType)
+		ext := strings.ToLower(filepath.Ext(inv.Filename))
+		if strings.HasPrefix(mime, "image/") || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" {
+			if mime == "" {
+				mime = "image/png"
+			}
+			return &sdkmcp.CallToolResult{
+				Content: []sdkmcp.Content{
+					&sdkmcp.TextContent{Text: jsonText(inv)},
+					&sdkmcp.ImageContent{Data: data, MIMEType: mime},
+				},
+			}, nil, nil
+		}
+		if mime == "application/pdf" || ext == ".pdf" {
+			if pdftotext, lookErr := exec.LookPath("pdftotext"); lookErr == nil {
+				cmd := exec.CommandContext(ctx, pdftotext, fullPath, "-")
+				if out, runErr := cmd.Output(); runErr == nil && len(bytes.TrimSpace(out)) > 0 {
+					return textResult(fmt.Sprintf("Invoice metadata:\n%s\n\nExtracted PDF text:\n%s", jsonText(inv), string(out)))
+				}
+			}
+			return textResult(fmt.Sprintf("Invoice metadata:\n%s\n\n(PDF file, %d bytes; pdftotext unavailable or yielded no text)", jsonText(inv), len(data)))
+		}
+		if len(data) > 512*1024 {
+			data = data[:512*1024]
+		}
+		return textResult(fmt.Sprintf("Invoice metadata:\n%s\n\nContent:\n%s", jsonText(inv), string(data)))
+	})
+
 	return s
 }
 
@@ -477,12 +657,17 @@ func ServeStdio(st *store.Store) error {
 
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the active store.
 func NewHTTPHandler(getStore func() *store.Store) http.Handler {
+	return NewHTTPHandlerWithDataDir(getStore, defaultDataDir())
+}
+
+// NewHTTPHandlerWithDataDir returns a Streamable HTTP MCP handler backed by the active store and dataDir.
+func NewHTTPHandlerWithDataDir(getStore func() *store.Store, dataDir string) http.Handler {
 	return sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server {
 		st := getStore()
 		if st == nil {
 			return nil
 		}
-		return NewSDKServer(st)
+		return NewSDKServerWithDataDir(st, dataDir)
 	}, &sdkmcp.StreamableHTTPOptions{
 		DisableLocalhostProtection: true,
 	})

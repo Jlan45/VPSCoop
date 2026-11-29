@@ -441,4 +441,9 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ force }),
     }),
+
+  agentStatus: () =>
+    request<{ available: boolean; piPath?: string; running: boolean; error?: string }>(
+      '/api/agent/status'
+    ),
 };
