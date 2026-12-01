@@ -116,8 +116,6 @@ export default function App() {
     }
   };
 
-  const isMacDesktop = authState?.desktopOS === 'darwin';
-
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = window.localStorage.getItem('vpscoop-theme');
     return saved === 'light' ? 'light' : 'dark';
@@ -434,12 +432,6 @@ export default function App() {
           mobileMenuOpen ? 'fixed inset-y-0 left-0 z-50 flex' : 'hidden md:flex'
         } w-64 shrink-0 flex-col border-r border-white/[0.08] bg-[#0c0c0f]`}
       >
-        {isMacDesktop && (
-          <div
-            className="h-9 w-full shrink-0 select-none"
-            style={{ '--wails-draggable': 'drag', WebkitAppRegion: 'drag' } as React.CSSProperties}
-          />
-        )}
         {/* Brand */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3.5">
           <div className="flex items-center gap-2.5">

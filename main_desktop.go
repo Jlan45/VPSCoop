@@ -65,7 +65,12 @@ func main() {
 		MinWidth:  960,
 		MinHeight: 640,
 		Mac: &mac.Options{
-			TitleBar: mac.TitleBarHiddenInset(),
+			TitleBar: &mac.TitleBar{
+				TitlebarAppearsTransparent: true,
+				HideTitle:                  true,
+				FullSizeContent:            false,
+				HideToolbarSeparator:       true,
+			},
 		},
 		AssetServer: &assetserver.Options{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
