@@ -16,10 +16,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 
 	"vpscoop/internal/api"
 	"vpscoop/internal/app"
@@ -53,6 +55,9 @@ func main() {
 	}()
 
 	localURL := fmt.Sprintf("http://%s/", localAddr)
+	if runtime.GOOS == "darwin" {
+		localURL = fmt.Sprintf("http://%s/?desktop=mac", localAddr)
+	}
 	log.Printf("VPSCoop desktop backend listening on %s (data: %s)", localURL, dataDir)
 
 	err = wails.Run(&options.App{
@@ -61,6 +66,9 @@ func main() {
 		Height:    840,
 		MinWidth:  960,
 		MinHeight: 640,
+		Mac: &mac.Options{
+			TitleBar: mac.TitleBarHiddenInset(),
+		},
 		AssetServer: &assetserver.Options{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "text/html; charset=utf-8")
