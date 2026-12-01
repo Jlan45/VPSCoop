@@ -66,12 +66,6 @@ jobs:
             tags: desktop,production
             artifact: vpscoop-desktop-darwin-arm64
             ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
-          - os: macos-latest
-            goos: darwin
-            goarch: amd64
-            tags: desktop,production
-            artifact: vpscoop-desktop-darwin-amd64
-            ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
           - os: windows-latest
             goos: windows
             goarch: amd64
@@ -105,6 +99,7 @@ jobs:
           npm run build
 
       - name: Build Wails desktop binary
+        if: runner.os != 'macOS'
         shell: bash
         env:
           GOOS: ${{ matrix.goos }}
@@ -114,14 +109,16 @@ jobs:
           mkdir -p dist
           go build -tags "${{ matrix.tags }}" -ldflags="${{ matrix.ldflags }}" -o "dist/${{ matrix.artifact }}" .
 
-      - name: Package macOS .app and .dmg
+      - name: Build and package macOS .app and .dmg (arm64)
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          GOOS: darwin
+          GOARCH: arm64
+          CGO_ENABLED: '1'
         run: |
-          APP_DIR="dist/VPSCoop.app"
-          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
-          cp "dist/${{ matrix.artifact }}" "${APP_DIR}/Contents/MacOS/VPSCoop"
-          chmod +x "${APP_DIR}/Contents/MacOS/VPSCoop"
+          mkdir -p dist
+          VER="${GITHUB_REF_NAME#v}"
 
           ICONSET="dist/AppIcon.iconset"
           mkdir -p "${ICONSET}"
@@ -131,10 +128,20 @@ jobs:
             sips -z $sz2 $sz2 web/public/icons/icon-512.png --out "${ICONSET}/icon_${sz}x${sz}@2x.png" >/dev/null
           done
           cp web/public/icons/icon-512.png "${ICONSET}/icon_512x512.png"
-          iconutil -c icns "${ICONSET}" -o "${APP_DIR}/Contents/Resources/AppIcon.icns"
+          iconutil -c icns "${ICONSET}" -o "dist/AppIcon.icns"
           rm -rf "${ICONSET}"
 
-          VER="${GITHUB_REF_NAME#v}"
+          echo "Building macOS desktop (arm64)..."
+          BIN="dist/vpscoop-desktop-darwin-arm64"
+          go build -tags "${{ matrix.tags }}" -ldflags="${{ matrix.ldflags }}" -o "${BIN}" .
+
+          APP_DIR="dist/VPSCoop.app"
+          rm -rf "${APP_DIR}"
+          mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
+          cp "${BIN}" "${APP_DIR}/Contents/MacOS/VPSCoop"
+          chmod +x "${APP_DIR}/Contents/MacOS/VPSCoop"
+          cp "dist/AppIcon.icns" "${APP_DIR}/Contents/Resources/AppIcon.icns"
+
           cat > "${APP_DIR}/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -170,8 +177,8 @@ jobs:
           mkdir -p dist/dmg-stage
           cp -R "${APP_DIR}" dist/dmg-stage/
           ln -s /Applications dist/dmg-stage/Applications
-          hdiutil create -volname "VPSCoop" -srcfolder dist/dmg-stage -ov -format UDZO "dist/VPSCoop-darwin-${{ matrix.goarch }}.dmg"
-          rm -rf dist/dmg-stage "${APP_DIR}" "dist/${{ matrix.artifact }}"
+          hdiutil create -volname "VPSCoop" -srcfolder dist/dmg-stage -ov -format UDZO "dist/VPSCoop-darwin-arm64.dmg"
+          rm -rf dist/dmg-stage "${APP_DIR}" "${BIN}" "dist/AppIcon.icns"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -213,7 +220,6 @@ jobs:
           }
           build_target linux amd64 ""
           build_target linux arm64 ""
-          build_target darwin amd64 ""
           build_target darwin arm64 ""
           build_target windows amd64 ".exe"
 
