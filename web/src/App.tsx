@@ -460,32 +460,35 @@ export default function App() {
         } w-64 shrink-0 flex-col border-r border-white/[0.08] bg-[#0c0c0f]`}
       >
         {/* Brand */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400/20 to-sky-500/20 ring-1 ring-emerald-500/30">
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3.5 py-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400/20 to-sky-500/20 ring-1 ring-emerald-500/30">
               <Sparkles className="h-4 w-4 text-emerald-400" />
             </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <span className="text-sm font-semibold tracking-tight text-zinc-100">VPSCoop</span>
-                {authState.version && (
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-semibold leading-tight tracking-tight text-zinc-100">
+                VPSCoop
+              </div>
+              <div className="mt-0.5 flex items-center gap-1.5">
+                {authState.version ? (
                   <button
                     type="button"
                     onClick={() => setUpgradeOpen(true)}
-                    title="检查版本更新"
-                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 transition hover:border-emerald-500/40 hover:text-emerald-300"
+                    title={`当前版本 ${authState.version} · 点击检查更新`}
+                    className="inline-flex max-w-full items-center gap-1 rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] leading-none text-zinc-400 transition hover:border-emerald-500/40 hover:text-emerald-300"
                   >
-                    {authState.version}
+                    <span className="truncate">{authState.version}</span>
                     {upgradeInfo?.hasUpdate && (
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
                     )}
                   </button>
+                ) : (
+                  <span className="truncate text-[10px] text-zinc-500">SSH · SCP · Vault</span>
                 )}
               </div>
-              <div className="text-[10px] text-zinc-500">SSH · SCP · Vault</div>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={toggleTheme}
@@ -634,7 +637,8 @@ export default function App() {
                 key={h.id}
                 type="button"
                 onClick={() => openSshTab(h)}
-                className="group flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-400 transition hover:bg-white/[0.05] hover:text-zinc-100"
+                title={`${h.name} (${h.username}@${h.host}:${h.port})`}
+                className="group flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-zinc-400 transition hover:bg-white/[0.05] hover:text-zinc-100"
               >
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-medium text-zinc-200">{h.name}</div>
@@ -725,7 +729,7 @@ export default function App() {
                   ) : (
                     <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
                   )}
-                  <span className="max-w-[140px] truncate font-medium">{tab.title}</span>
+                  <span className="max-w-[180px] truncate font-medium" title={tab.title}>{tab.title}</span>
                   <button
                     type="button"
                     onClick={(e) => closeTab(tab.id, e)}
@@ -963,7 +967,7 @@ export default function App() {
                       </p>
                     </div>
                   ) : viewMode === 'list' ? (
-                    <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111114]">
+                    <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#111114]">
                       <table className="w-full text-left text-xs">
                         <thead className="border-b border-white/[0.08] bg-white/[0.02] text-[11px] uppercase tracking-wider text-zinc-500">
                           <tr>
@@ -980,10 +984,10 @@ export default function App() {
                             return (
                               <tr key={h.id} className="transition hover:bg-white/[0.02]">
                                 <td className="px-4 py-3">
-                                  <div className="flex items-center gap-2 font-semibold text-zinc-100">
-                                    <span>{h.name}</span>
+                                  <div className="flex flex-wrap items-center gap-1.5 font-semibold text-zinc-100">
+                                    <span className="break-words">{h.name}</span>
                                     {h.groupName && (
-                                      <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-normal text-zinc-400">
+                                      <span className="shrink-0 rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-normal text-zinc-400">
                                         {h.groupName}
                                       </span>
                                     )}
@@ -1082,102 +1086,36 @@ export default function App() {
                           >
                             <div className="space-y-3">
                               {/* Card Top */}
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <h3 className="truncate text-sm font-semibold text-zinc-100">
-                                      {h.name}
-                                    </h3>
-                                    {h.groupName && (
-                                      <span className="shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-400">
-                                        {h.groupName}
-                                      </span>
-                                    )}
-                                  </div>
-
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyIp(h)}
-                                    className="mt-1 inline-flex items-center gap-1.5 font-mono text-xs text-zinc-400 transition hover:text-zinc-200"
-                                    title="点击复制 IP"
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h3
+                                    className="break-words text-sm font-semibold leading-snug text-zinc-100"
+                                    title={h.name}
                                   >
-                                    <span>
-                                      {h.username}@{h.host}:{h.port}
+                                    {h.name}
+                                  </h3>
+                                  {h.groupName && (
+                                    <span className="shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                                      {h.groupName}
                                     </span>
-                                    {copiedId === h.id ? (
-                                      <Check className="h-3 w-3 text-emerald-400" />
-                                    ) : (
-                                      <Copy className="h-3 w-3 opacity-50" />
-                                    )}
-                                  </button>
+                                  )}
                                 </div>
 
-                                <div className="flex shrink-0 items-center gap-1">
-                                  <button
-                                    type="button"
-                                    onClick={() => setNetworkHost(h)}
-                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-emerald-400"
-                                    title="IP 与三网链路探测 (CN2/9929/CMIN2)"
-                                  >
-                                    <Route className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setTailscaleHost(h)}
-                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-sky-400"
-                                    title="Tailscale 自动组网与 IP 同步"
-                                  >
-                                    <Network className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setInvoiceHost(h)}
-                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-sky-400"
-                                    title="Invoice 账单凭证"
-                                  >
-                                    <Receipt className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setInjectHost(h)}
-                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-violet-400"
-                                    title="密钥自动注入与检测"
-                                  >
-                                    <KeyRound className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleTestHost(h)}
-                                    disabled={testingId === h.id}
-                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
-                                    title="测试 SSH 连通性"
-                                  >
-                                    <Activity
-                                      className={`h-3.5 w-3.5 ${
-                                        testingId === h.id ? 'animate-pulse text-emerald-400' : ''
-                                      }`}
-                                    />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingHost(h);
-                                      setModalOpen(true);
-                                    }}
-                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
-                                    title="编辑"
-                                  >
-                                    <Pencil className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteHost(h)}
-                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400"
-                                    title="删除"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyIp(h)}
+                                  className="mt-1 inline-flex max-w-full items-center gap-1.5 font-mono text-xs text-zinc-400 transition hover:text-zinc-200"
+                                  title={`点击复制 IP (${h.host})`}
+                                >
+                                  <span className="truncate">
+                                    {h.username}@{h.host}:{h.port}
+                                  </span>
+                                  {copiedId === h.id ? (
+                                    <Check className="h-3 w-3 shrink-0 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3 w-3 shrink-0 opacity-50" />
+                                  )}
+                                </button>
                               </div>
 
                               {/* Meta Badges */}
@@ -1251,24 +1189,97 @@ export default function App() {
                               )}
                             </div>
 
-                            {/* Action Buttons */}
-                            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-3">
-                              <button
-                                type="button"
-                                onClick={() => openSshTab(h)}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 py-2 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/25 transition hover:bg-emerald-500/25"
-                              >
-                                <TerminalIcon className="h-3.5 w-3.5" />
-                                SSH 终端
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openScpTab(h)}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-500/10 py-2 text-xs font-medium text-sky-300 ring-1 ring-sky-500/20 transition hover:bg-sky-500/20"
-                              >
-                                <FolderOpen className="h-3.5 w-3.5" />
-                                SCP 文件
-                              </button>
+                            {/* Utility Toolbar & Primary Action Buttons */}
+                            <div className="mt-4 space-y-2.5 border-t border-white/[0.06] pt-2.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setNetworkHost(h)}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-emerald-400"
+                                    title="IP 与三网链路探测 (CN2/9929/CMIN2)"
+                                  >
+                                    <Route className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setTailscaleHost(h)}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-sky-400"
+                                    title="Tailscale 自动组网与 IP 同步"
+                                  >
+                                    <Network className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInvoiceHost(h)}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-sky-400"
+                                    title="Invoice 账单凭证"
+                                  >
+                                    <Receipt className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setInjectHost(h)}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-violet-400"
+                                    title="密钥自动注入与检测"
+                                  >
+                                    <KeyRound className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTestHost(h)}
+                                    disabled={testingId === h.id}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
+                                    title="测试 SSH 连通性"
+                                  >
+                                    <Activity
+                                      className={`h-3.5 w-3.5 ${
+                                        testingId === h.id ? 'animate-pulse text-emerald-400' : ''
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
+                                <div className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingHost(h);
+                                      setModalOpen(true);
+                                    }}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-zinc-200"
+                                    title="编辑"
+                                  >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteHost(h)}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-400"
+                                    title="删除"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => openSshTab(h)}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 py-2 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/25 transition hover:bg-emerald-500/25"
+                                >
+                                  <TerminalIcon className="h-3.5 w-3.5" />
+                                  SSH 终端
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openScpTab(h)}
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-500/10 py-2 text-xs font-medium text-sky-300 ring-1 ring-sky-500/20 transition hover:bg-sky-500/20"
+                                >
+                                  <FolderOpen className="h-3.5 w-3.5" />
+                                  SCP 文件
+                                </button>
+                              </div>
                             </div>
                           </div>
                         );
