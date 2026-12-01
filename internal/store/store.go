@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -79,9 +81,9 @@ type HostInput struct {
 // HostWithSecrets includes decrypted SSH credentials for internal connection use.
 type HostWithSecrets struct {
 	Host
-	Password   string
-	PrivateKey string
-	Passphrase string
+	Password   string `json:"password,omitempty"`
+	PrivateKey string `json:"privateKey,omitempty"`
+	Passphrase string `json:"passphrase,omitempty"`
 }
 
 // Store manages persistence of VPS hosts in SQLite.
@@ -104,6 +106,11 @@ func New(dbPath string, cipher *crypto.Cipher) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// IsRemote reports whether this store proxies to a remote VPSCoop server.
+func (s *Store) IsRemote() bool {
+	return false
 }
 
 // Close closes the database handle.
@@ -703,6 +710,20 @@ func (s *Store) GetInvoice(id string) (Invoice, error) {
 		return inv, ErrNotFound
 	}
 	return inv, err
+}
+
+// ReadInvoiceBytes returns the invoice metadata and its raw file bytes from dataDir.
+func (s *Store) ReadInvoiceBytes(id, dataDir string) (Invoice, []byte, error) {
+	inv, err := s.GetInvoice(id)
+	if err != nil {
+		return Invoice{}, nil, err
+	}
+	fullPath := filepath.Join(dataDir, "invoices", inv.StoragePath)
+	data, err := os.ReadFile(fullPath)
+	if err != nil {
+		return Invoice{}, nil, err
+	}
+	return inv, data, nil
 }
 
 // CreateInvoice inserts a new invoice record.

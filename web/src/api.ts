@@ -20,9 +20,28 @@ const epParam = (endpointId?: string) =>
 
 export const api = {
   authStatus: () =>
-    request<{ initialized: boolean; unlocked: boolean; authenticated: boolean; version?: string }>(
-      '/api/auth/status'
-    ),
+    request<{
+      initialized: boolean;
+      unlocked: boolean;
+      authenticated: boolean;
+      remoteMode?: boolean;
+      remoteUrl?: string;
+      version?: string;
+    }>('/api/auth/status'),
+
+  authRemote: (url: string, passphrase: string) =>
+    request<{
+      ok: boolean;
+      initialized: boolean;
+      unlocked: boolean;
+      authenticated: boolean;
+      remoteMode: boolean;
+      remoteUrl: string;
+    }>('/api/auth/remote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, passphrase }),
+    }),
 
   authSetup: (passphrase: string) =>
     request<{ ok: boolean; initialized: boolean; unlocked: boolean; authenticated: boolean }>(

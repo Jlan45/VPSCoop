@@ -5,6 +5,24 @@
   :root {
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     color-scheme: dark;
+
+    /* Unified Theme Tokens (Dark Default) */
+    --vp-bg-app: #09090b;
+    --vp-bg-surface: #0e0e11;
+    --vp-bg-elevated: #111114;
+    --vp-bg-subtle: #16161b;
+    --vp-bg-input: rgba(24, 24, 27, 0.8);
+    --vp-bg-muted: rgba(255, 255, 255, 0.03);
+    --vp-bg-hover: rgba(255, 255, 255, 0.06);
+    --vp-bg-active: rgba(255, 255, 255, 0.08);
+    --vp-border: rgba(255, 255, 255, 0.08);
+    --vp-border-strong: rgba(255, 255, 255, 0.16);
+    --vp-text-primary: #f4f4f5;
+    --vp-text-secondary: #d4d4d8;
+    --vp-text-muted: #a1a1aa;
+    --vp-text-subtle: #71717a;
+    --vp-scrollbar: rgba(255, 255, 255, 0.1);
+    --vp-scrollbar-hover: rgba(255, 255, 255, 0.2);
   }
 
   code, pre, .font-mono {
@@ -21,12 +39,12 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--vp-scrollbar);
     border-radius: 9999px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.2);
+    background: var(--vp-scrollbar-hover);
   }
 }
 
@@ -39,25 +57,47 @@
   overflow-y: auto !important;
 }
 
-/* Light Theme (beautifului.dev crisp zinc-light palette) */
+/* Unified Light Theme Tokens (crisp zinc-light palette) */
 html.light {
   color-scheme: light;
+
+  --vp-bg-app: #f4f4f5;
+  --vp-bg-surface: #ffffff;
+  --vp-bg-elevated: #ffffff;
+  --vp-bg-subtle: #ffffff;
+  --vp-bg-input: #f4f4f5;
+  --vp-bg-muted: rgba(0, 0, 0, 0.03);
+  --vp-bg-hover: rgba(0, 0, 0, 0.05);
+  --vp-bg-active: rgba(0, 0, 0, 0.07);
+  --vp-border: rgba(0, 0, 0, 0.09);
+  --vp-border-strong: rgba(0, 0, 0, 0.2);
+  --vp-text-primary: #18181b;
+  --vp-text-secondary: #3f3f46;
+  --vp-text-muted: #52525b;
+  --vp-text-subtle: #71717a;
+  --vp-scrollbar: rgba(0, 0, 0, 0.16);
+  --vp-scrollbar-hover: rgba(0, 0, 0, 0.28);
+
+  --vp-accent-emerald: #047857;
+  --vp-accent-emerald-strong: #059669;
+  --vp-accent-sky: #0369a1;
+  --vp-accent-sky-strong: #0284c7;
+  --vp-accent-amber: #b45309;
+  --vp-accent-amber-strong: #d97706;
+  --vp-accent-violet: #6d28d9;
+  --vp-accent-violet-strong: #7c3aed;
+  --vp-accent-red: #b91c1c;
+  --vp-accent-red-strong: #dc2626;
 }
 
 html.light body {
-  background-color: #f4f4f5;
-  color: #18181b;
+  background-color: var(--vp-bg-app);
+  color: var(--vp-text-primary);
 }
 
-html.light ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.16);
-}
-html.light ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.28);
-}
-
+/* App & Surface Backgrounds */
 html.light .bg-\[\#09090b\] {
-  background-color: #f4f4f5 !important;
+  background-color: var(--vp-bg-app) !important;
 }
 
 html.light .bg-\[\#0c0c0f\],
@@ -65,87 +105,159 @@ html.light .bg-\[\#0e0e11\],
 html.light .bg-\[\#0b0b0e\],
 html.light .bg-\[\#0d0d10\],
 html.light .bg-\[\#111114\],
+html.light .bg-\[\#111115\],
 html.light .bg-\[\#101014\],
 html.light .bg-\[\#101013\],
-html.light .bg-\[\#16161b\],
-html.light .hover\:bg-\[\#141418\]:hover {
-  background-color: #ffffff !important;
+html.light .bg-\[\#16161b\] {
+  background-color: var(--vp-bg-surface) !important;
 }
 
+html.light .hover\:bg-\[\#141418\]:hover {
+  background-color: var(--vp-bg-app) !important;
+}
+
+html.light .bg-zinc-900,
 html.light .bg-zinc-900\/80,
 html.light .bg-zinc-900\/70,
 html.light .bg-zinc-900\/90,
 html.light .bg-zinc-900\/60,
 html.light .bg-zinc-900\/40,
+html.light .bg-zinc-950,
+html.light .bg-zinc-950\/90,
 html.light .bg-zinc-950\/60,
 html.light .bg-zinc-950\/50,
 html.light .bg-zinc-800\/80,
 html.light .bg-zinc-800 {
-  background-color: #f4f4f5 !important;
+  background-color: var(--vp-bg-input) !important;
 }
 
-html.light .text-zinc-100,
-html.light .text-zinc-200 {
-  color: #18181b !important;
-}
-html.light .text-zinc-300 {
-  color: #3f3f46 !important;
-}
-html.light .text-zinc-400 {
-  color: #52525b !important;
-}
-html.light .text-zinc-500 {
-  color: #71717a !important;
-}
-
-html.light .border-white\/\[0\.08\],
-html.light .border-white\/\[0\.1\],
-html.light .border-white\/\[0\.06\],
-html.light .border-white\/\[0\.05\],
-html.light .border-white\/\[0\.15\],
-html.light .divide-white\/\[0\.05\] > :not(:last-child),
-html.light .divide-white\/\[0\.06\] > :not(:last-child) {
-  border-color: rgba(0, 0, 0, 0.09) !important;
-}
-
-html.light .hover\:border-white\/\[0\.16\]:hover,
-html.light .hover\:border-white\/\[0\.15\]:hover {
-  border-color: rgba(0, 0, 0, 0.2) !important;
-}
-
+/* Subtle Alpha Surfaces & Hover States */
 html.light .bg-white\/\[0\.02\],
 html.light .bg-white\/\[0\.03\],
 html.light .bg-white\/\[0\.04\] {
-  background-color: rgba(0, 0, 0, 0.03) !important;
+  background-color: var(--vp-bg-muted) !important;
 }
 
+html.light .bg-white\/\[0\.05\],
 html.light .bg-white\/\[0\.08\],
-html.light .bg-white\/\[0\.1\],
+html.light .bg-white\/\[0\.1\] {
+  background-color: var(--vp-bg-active) !important;
+}
+
+html.light .hover\:bg-white\/\[0\.02\]:hover,
+html.light .hover\:bg-white\/\[0\.03\]:hover,
 html.light .hover\:bg-white\/\[0\.04\]:hover,
 html.light .hover\:bg-white\/\[0\.05\]:hover,
 html.light .hover\:bg-white\/\[0\.06\]:hover,
 html.light .hover\:bg-white\/\[0\.07\]:hover,
-html.light .hover\:bg-white\/\[0\.08\]:hover {
-  background-color: rgba(0, 0, 0, 0.06) !important;
+html.light .hover\:bg-white\/\[0\.08\]:hover,
+html.light .hover\:bg-white\/\[0\.1\]:hover {
+  background-color: var(--vp-bg-hover) !important;
 }
 
-html.light .text-emerald-300 {
-  color: #047857 !important;
+/* Text Hierarchy */
+html.light .text-zinc-100,
+html.light .text-zinc-200,
+html.light .hover\:text-zinc-100:hover,
+html.light .hover\:text-zinc-200:hover {
+  color: var(--vp-text-primary) !important;
 }
-html.light .text-sky-300 {
-  color: #0369a1 !important;
+
+html.light .text-zinc-300,
+html.light .hover\:text-zinc-300:hover {
+  color: var(--vp-text-secondary) !important;
 }
+
+html.light .text-zinc-400 {
+  color: var(--vp-text-muted) !important;
+}
+
+html.light .text-zinc-500,
+html.light .text-zinc-600 {
+  color: var(--vp-text-subtle) !important;
+}
+
+html.light .placeholder-zinc-500::placeholder,
+html.light .placeholder-zinc-600::placeholder {
+  color: var(--vp-text-subtle) !important;
+}
+
+/* Borders, Dividers & Rings */
+html.light .border-white\/\[0\.08\],
+html.light .border-white\/\[0\.07\],
+html.light .border-white\/\[0\.1\],
+html.light .border-white\/\[0\.06\],
+html.light .border-white\/\[0\.05\],
+html.light .border-white\/\[0\.15\],
+html.light .border-white\/10,
+html.light .border-white\/15,
+html.light .border-white\/20,
+html.light .divide-white\/\[0\.05\] > :not(:last-child),
+html.light .divide-white\/\[0\.06\] > :not(:last-child) {
+  border-color: var(--vp-border) !important;
+}
+
+html.light .hover\:border-white\/\[0\.16\]:hover,
+html.light .hover\:border-white\/\[0\.15\]:hover {
+  border-color: var(--vp-border-strong) !important;
+}
+
+html.light .ring-white\/20 {
+  --tw-ring-color: var(--vp-border-strong) !important;
+}
+
+/* Semantic Accent Text & Badges */
+html.light .text-emerald-200,
+html.light .text-emerald-300,
+html.light .hover\:text-emerald-300:hover {
+  color: var(--vp-accent-emerald) !important;
+}
+html.light .text-emerald-400,
+html.light .hover\:text-emerald-400:hover {
+  color: var(--vp-accent-emerald-strong) !important;
+}
+
+html.light .text-sky-200,
+html.light .text-sky-300,
+html.light .hover\:text-sky-300:hover {
+  color: var(--vp-accent-sky) !important;
+}
+html.light .text-sky-400,
+html.light .hover\:text-sky-400:hover {
+  color: var(--vp-accent-sky-strong) !important;
+}
+
+html.light .text-amber-200,
+html.light .text-amber-200\/80,
 html.light .text-amber-300,
-html.light .text-amber-200 {
-  color: #b45309 !important;
+html.light .text-amber-300\/70,
+html.light .hover\:text-amber-300:hover {
+  color: var(--vp-accent-amber) !important;
 }
-html.light .text-violet-300 {
-  color: #6d28d9 !important;
+html.light .text-amber-400 {
+  color: var(--vp-accent-amber-strong) !important;
+}
+
+html.light .text-violet-300,
+html.light .text-violet-300\/90,
+html.light .hover\:text-violet-300:hover {
+  color: var(--vp-accent-violet) !important;
+}
+html.light .text-violet-400,
+html.light .hover\:text-violet-400:hover {
+  color: var(--vp-accent-violet-strong) !important;
 }
 html.light .bg-violet-600\/25 {
   background-color: rgba(124, 58, 237, 0.1) !important;
 }
+
+html.light .text-red-200,
 html.light .text-red-300,
-html.light .text-red-200 {
-  color: #b91c1c !important;
+html.light .text-rose-200 {
+  color: var(--vp-accent-red) !important;
+}
+html.light .text-red-400,
+html.light .text-rose-400,
+html.light .hover\:text-red-400:hover {
+  color: var(--vp-accent-red-strong) !important;
 }

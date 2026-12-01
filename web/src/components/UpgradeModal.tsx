@@ -118,7 +118,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#111115] shadow-2xl">
+      <div className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#111114] shadow-2xl">
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-500/30">
@@ -185,7 +185,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
               </div>
 
               {info && (
-                <div className="space-y-2 rounded-xl border border-white/[0.07] bg-black/30 p-3 text-xs text-zinc-400">
+                <div className="space-y-2 rounded-xl border border-white/[0.08] bg-zinc-950/60 p-3 text-xs text-zinc-400">
                   <div className="flex items-center justify-between gap-2">
                     <span>构建产物</span>
                     <span className="font-mono text-zinc-200">
@@ -218,7 +218,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
               {info?.releaseNotes && (
                 <div>
                   <div className="mb-1.5 text-[11px] font-medium text-zinc-400">更新日志</div>
-                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/[0.07] bg-black/40 p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+                  <pre className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/[0.08] bg-zinc-950/60 p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
                     {info.releaseNotes}
                   </pre>
                 </div>

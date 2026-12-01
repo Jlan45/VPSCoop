@@ -27,19 +27,99 @@ jobs:
         with:
           go-version: '1.26'
 
+      - name: Install Linux desktop deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
       - name: Build frontend
         run: |
           cd web
           npm ci
           npm run build
 
-      - name: Vet and test Go backend
+      - name: Vet and test Go server & desktop
         run: |
           CGO_ENABLED=0 go vet ./...
           CGO_ENABLED=0 go build -o vpscoop .
+          go vet -tags desktop,webkit2_41 ./...
+          go build -tags desktop,webkit2_41 -o vpscoop-desktop .
+          go test ./...
+
+  build-desktop:
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            tags: desktop,webkit2_41
+            artifact: vpscoop-desktop-linux-amd64
+            ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+            tags: desktop
+            artifact: vpscoop-desktop-darwin-arm64
+            ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
+          - os: macos-latest
+            goos: darwin
+            goarch: amd64
+            tags: desktop
+            artifact: vpscoop-desktop-darwin-amd64
+            ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+            tags: desktop
+            artifact: vpscoop-desktop-windows-amd64.exe
+            ldflags: "-s -w -H windowsgui -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: Install Linux desktop deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Build frontend
+        run: |
+          cd web
+          npm ci
+          npm run build
+
+      - name: Build Wails desktop binary
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: '1'
+        run: |
+          mkdir -p dist
+          go build -tags "${{ matrix.tags }}" -ldflags="${{ matrix.ldflags }}" -o "dist/${{ matrix.artifact }}" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/${{ matrix.artifact }}
 
   release:
-    needs: build-and-test
+    needs: [build-and-test, build-desktop]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -61,7 +141,7 @@ jobs:
           npm ci
           npm run build
 
-      - name: Cross-compile binaries
+      - name: Cross-compile server binaries
         run: |
           mkdir -p dist
           build_target() {
@@ -76,6 +156,16 @@ jobs:
           build_target darwin amd64 ""
           build_target darwin arm64 ""
           build_target windows amd64 ".exe"
+
+      - name: Download desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
           (cd dist && sha256sum * > checksums.txt)
 
       - name: Create GitHub Release

@@ -13,8 +13,13 @@ import (
 	sshclient "vpscoop/internal/ssh"
 )
 
-func localMCPURL() string {
-	addr := strings.TrimSpace(os.Getenv("VPSCOOP_ADDR"))
+func (s *Server) localMCPURL() string {
+	s.mu.RLock()
+	addr := strings.TrimSpace(s.listenAddr)
+	s.mu.RUnlock()
+	if addr == "" {
+		addr = strings.TrimSpace(os.Getenv("VPSCOOP_ADDR"))
+	}
 	if addr == "" {
 		addr = ":8090"
 	}
@@ -39,7 +44,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := s.agentMgr.EnsureStarted(localMCPURL(), token); err != nil {
+	if err := s.agentMgr.EnsureStarted(s.localMCPURL(), token); err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 		return
 	}

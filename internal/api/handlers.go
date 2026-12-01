@@ -40,12 +40,20 @@ import (
 // Server bundles HTTP handlers for the VPSCoop API.
 type Server struct {
 	mu            sync.RWMutex
-	store         *store.Store
+	store         store.DataStore
 	dataDir       string
+	listenAddr    string
 	sessionSecret []byte
 	sshMgr        *sshclient.Manager
 	agentMgr      *agent.Manager
 	onRestart     func(execPath string)
+}
+
+// SetListenAddr records the actual bound host:port for internal MCP/agent callbacks.
+func (s *Server) SetListenAddr(addr string) {
+	s.mu.Lock()
+	s.listenAddr = addr
+	s.mu.Unlock()
 }
 
 // SetRestartHandler registers a callback invoked after an in-place binary upgrade.
@@ -54,7 +62,7 @@ func (s *Server) SetRestartHandler(fn func(execPath string)) {
 }
 
 // NewServer creates an API Server backed by s and storing uploaded files under dataDir.
-func NewServer(s *store.Store, dataDir string) *Server {
+func NewServer(s store.DataStore, dataDir string) *Server {
 	sec := make([]byte, 32)
 	_, _ = rand.Read(sec)
 	return &Server{
@@ -212,7 +220,9 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/agent/status", s.requireInit(s.handleAgentStatus))
 	mux.HandleFunc("GET /api/ws/agent", s.requireInit(s.handleAgentWS))
 
-	mcpHandler := mcp.NewHTTPHandlerWithDataDir(func() *store.Store {
+	s.registerRemoteSyncRoutes(mux)
+
+	mcpHandler := mcp.NewHTTPHandlerWithDataDir(func() store.DataStore {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
 		return s.store
@@ -978,6 +988,27 @@ func (s *Server) handleUploadInvoice(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetInvoiceFile(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
+	if s.store.IsRemote() {
+		inv, data, err := s.store.ReadInvoiceBytes(id, s.dataDir)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "invoice not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		disp := "inline"
+		if r.URL.Query().Get("download") == "1" {
+			disp = "attachment"
+		}
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`%s; filename="%s"`, disp, strings.ReplaceAll(inv.Filename, `"`, "")))
+		if inv.MimeType != "" {
+			w.Header().Set("Content-Type", inv.MimeType)
+		}
+		_, _ = w.Write(data)
+		return
+	}
 	inv, err := s.store.GetInvoice(id)
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "invoice not found")
@@ -1429,7 +1460,9 @@ func (s *Server) handlePullWebDAV(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
-	unlocked := s.store != nil
+	st := s.store
+	unlocked := st != nil
+	remoteMode := st != nil && st.IsRemote()
 	s.mu.RUnlock()
 
 	initialized := unlocked
@@ -1443,6 +1476,8 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"initialized":   initialized,
 		"unlocked":      unlocked,
 		"authenticated": authenticated,
+		"remoteMode":    remoteMode,
+		"remoteUrl":     s.savedRemoteURL(),
 		"version":       version.Version,
 	})
 }

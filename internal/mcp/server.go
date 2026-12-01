@@ -51,12 +51,12 @@ func defaultDataDir() string {
 }
 
 // NewSDKServer builds an official MCP SDK Server wired with all VPSCoop tools.
-func NewSDKServer(st *store.Store) *sdkmcp.Server {
+func NewSDKServer(st store.DataStore) *sdkmcp.Server {
 	return NewSDKServerWithDataDir(st, defaultDataDir())
 }
 
 // NewSDKServerWithDataDir builds an official MCP SDK Server wired with all VPSCoop tools and dataDir for invoice files.
-func NewSDKServerWithDataDir(st *store.Store, dataDir string) *sdkmcp.Server {
+func NewSDKServerWithDataDir(st store.DataStore, dataDir string) *sdkmcp.Server {
 	if dataDir == "" {
 		dataDir = defaultDataDir()
 	}
@@ -610,14 +610,9 @@ func NewSDKServerWithDataDir(st *store.Store, dataDir string) *sdkmcp.Server {
 		if strings.TrimSpace(args.InvoiceID) == "" {
 			return errResult("invoiceId is required")
 		}
-		inv, err := st.GetInvoice(args.InvoiceID)
+		inv, data, err := st.ReadInvoiceBytes(args.InvoiceID, dataDir)
 		if err != nil {
-			return errResult(err.Error())
-		}
-		fullPath := filepath.Join(dataDir, "invoices", inv.StoragePath)
-		data, err := os.ReadFile(fullPath)
-		if err != nil {
-			return errResult(fmt.Sprintf("read invoice file failed: %v", err))
+			return errResult(fmt.Sprintf("read invoice failed: %v", err))
 		}
 		mime := strings.ToLower(inv.MimeType)
 		ext := strings.ToLower(filepath.Ext(inv.Filename))
@@ -634,7 +629,8 @@ func NewSDKServerWithDataDir(st *store.Store, dataDir string) *sdkmcp.Server {
 		}
 		if mime == "application/pdf" || ext == ".pdf" {
 			if pdftotext, lookErr := exec.LookPath("pdftotext"); lookErr == nil {
-				cmd := exec.CommandContext(ctx, pdftotext, fullPath, "-")
+				cmd := exec.CommandContext(ctx, pdftotext, "-", "-")
+				cmd.Stdin = bytes.NewReader(data)
 				if out, runErr := cmd.Output(); runErr == nil && len(bytes.TrimSpace(out)) > 0 {
 					return textResult(fmt.Sprintf("Invoice metadata:\n%s\n\nExtracted PDF text:\n%s", jsonText(inv), string(out)))
 				}
@@ -651,17 +647,17 @@ func NewSDKServerWithDataDir(st *store.Store, dataDir string) *sdkmcp.Server {
 }
 
 // ServeStdio runs the MCP server over stdin/stdout using the official Go MCP SDK.
-func ServeStdio(st *store.Store) error {
+func ServeStdio(st store.DataStore) error {
 	return NewSDKServer(st).Run(context.Background(), &sdkmcp.StdioTransport{})
 }
 
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the active store.
-func NewHTTPHandler(getStore func() *store.Store) http.Handler {
+func NewHTTPHandler(getStore func() store.DataStore) http.Handler {
 	return NewHTTPHandlerWithDataDir(getStore, defaultDataDir())
 }
 
 // NewHTTPHandlerWithDataDir returns a Streamable HTTP MCP handler backed by the active store and dataDir.
-func NewHTTPHandlerWithDataDir(getStore func() *store.Store, dataDir string) http.Handler {
+func NewHTTPHandlerWithDataDir(getStore func() store.DataStore, dataDir string) http.Handler {
 	return sdkmcp.NewStreamableHTTPHandler(func(r *http.Request) *sdkmcp.Server {
 		st := getStore()
 		if st == nil {

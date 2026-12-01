@@ -58,6 +58,8 @@ export default function App() {
     initialized: boolean;
     unlocked: boolean;
     authenticated: boolean;
+    remoteMode?: boolean;
+    remoteUrl?: string;
     version?: string;
   } | null>(null);
   const [hosts, setHosts] = useState<Host[]>([]);
@@ -126,6 +128,10 @@ export default function App() {
     } else {
       root.classList.remove('light');
       root.classList.add('dark');
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'light' ? '#f4f4f5' : '#09090b');
     }
     window.localStorage.setItem('vpscoop-theme', theme);
   }, [theme]);
@@ -398,16 +404,14 @@ export default function App() {
       <SetupScreen
         mode={!authState.initialized ? 'setup' : 'unlock'}
         version={authState.version}
+        initialRemoteUrl={authState.remoteUrl}
         onComplete={() => {
-          setAuthState({
-            initialized: true,
-            unlocked: true,
-            authenticated: true,
-            version: authState.version,
+          api.authStatus().then((res) => {
+            setAuthState(res);
+            fetchHosts();
+            fetchKeys();
+            fetchWorkspaceTabs();
           });
-          fetchHosts();
-          fetchKeys();
-          fetchWorkspaceTabs();
         }}
       />
     );
@@ -707,6 +711,14 @@ export default function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {authState.remoteMode && (
+              <span
+                className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-sky-500/25 bg-sky-500/10 px-2 py-1 text-[10px] font-medium text-sky-300"
+                title={`数据源: ${authState.remoteUrl || '远程服务'} · SSH 与 AI 助理在本地运行`}
+              >
+                远程数据·本地出口
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setAgentOpen(true)}

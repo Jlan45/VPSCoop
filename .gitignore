@@ -1,4 +1,6 @@
 vpscoop
+vpscoop-desktop
+build/
 data/
 *.db
 .vpscoop.key

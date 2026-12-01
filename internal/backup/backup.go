@@ -105,7 +105,7 @@ type ImportSummary struct {
 }
 
 // ExportEncrypted exports all hosts, keys, invoices, and settings encrypted with passphrase.
-func ExportEncrypted(st *store.Store, dataDir, passphrase string) ([]byte, error) {
+func ExportEncrypted(st store.DataStore, dataDir, passphrase string) ([]byte, error) {
 	if strings.TrimSpace(passphrase) == "" {
 		return nil, errors.New("passphrase is required")
 	}
@@ -240,7 +240,7 @@ func ExportEncrypted(st *store.Store, dataDir, passphrase string) ([]byte, error
 }
 
 // ImportEncrypted decrypts an encrypted backup envelope using passphrase and merges it into st.
-func ImportEncrypted(st *store.Store, dataDir string, envelopeBytes []byte, passphrase string) (ImportSummary, error) {
+func ImportEncrypted(st store.DataStore, dataDir string, envelopeBytes []byte, passphrase string) (ImportSummary, error) {
 	var summary ImportSummary
 	if strings.TrimSpace(passphrase) == "" {
 		return summary, errors.New("passphrase is required")

@@ -1,0 +1,74 @@
+//go:build desktop
+
+package main
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+
+	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/options"
+	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+
+	"vpscoop/internal/api"
+	"vpscoop/internal/app"
+)
+
+//go:embed all:web/dist
+var distFS embed.FS
+
+func main() {
+	dataDir := app.ResolveDataDir(true)
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		log.Fatalf("create data dir: %v", err)
+	}
+
+	st := app.OpenInitialStore(dataDir)
+	srv := api.NewServer(st, dataDir)
+	handler := app.BuildHandler(srv, distFS)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		log.Fatalf("listen local port: %v", err)
+	}
+	localAddr := ln.Addr().String()
+	srv.SetListenAddr(localAddr)
+
+	httpServer := &http.Server{Handler: handler}
+	go func() {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("local server error: %v", err)
+		}
+	}()
+
+	localURL := fmt.Sprintf("http://%s/", localAddr)
+	log.Printf("VPSCoop desktop backend listening on %s (data: %s)", localURL, dataDir)
+
+	err = wails.Run(&options.App{
+		Title:     "VPSCoop",
+		Width:     1320,
+		Height:    840,
+		MinWidth:  960,
+		MinHeight: 640,
+		AssetServer: &assetserver.Options{
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, localURL, http.StatusFound)
+			}),
+		},
+		OnShutdown: func(ctx context.Context) {
+			_ = httpServer.Close()
+			if st != nil {
+				_ = st.Close()
+			}
+		},
+	})
+	if err != nil {
+		log.Fatalf("wails run: %v", err)
+	}
+}
