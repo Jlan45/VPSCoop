@@ -52,11 +52,11 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState('');
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (refresh = false) => {
     setChecking(true);
     setError('');
     try {
-      const res = await api.checkUpgrade();
+      const res = await api.checkUpgrade(refresh);
       setInfo(res);
       onInfoUpdated?.(res);
     } catch (err: any) {
@@ -67,12 +67,16 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
   }, [onInfoUpdated]);
 
   useEffect(() => {
-    if (!open) return;
     if (initialInfo) {
       setInfo(initialInfo);
     }
-    check();
-  }, [open, initialInfo, check]);
+  }, [initialInfo]);
+
+  useEffect(() => {
+    if (!open) return;
+    check(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   const waitForRestart = useCallback((targetVersion: string) => {
     setRestarting(true);
@@ -238,7 +242,7 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           <button
             type="button"
             disabled={checking || applying || restarting}
-            onClick={check}
+            onClick={() => check(true)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-white/[0.08] disabled:opacity-40"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
@@ -246,6 +250,17 @@ export const UpgradeModal: React.FC<UpgradeModalProps> = ({
           </button>
 
           <div className="flex items-center gap-2">
+            {info?.hasUpdate && !info.canSelfUpdate && info.downloadUrl && !restarting && (
+              <a
+                href={info.downloadUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                下载安装包
+              </a>
+            )}
             {info && !info.hasUpdate && info.canSelfUpdate && !restarting && (
               <button
                 type="button"

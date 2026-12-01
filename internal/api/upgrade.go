@@ -12,9 +12,17 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"vpscoop/internal/version"
+)
+
+var (
+	releaseCacheMu   sync.Mutex
+	releaseCacheAt   time.Time
+	releaseCacheRepo string
+	releaseCacheVal  *ghRelease
 )
 
 type ghAsset struct {
@@ -57,7 +65,17 @@ func getUpdateRepo() string {
 	return "Jlan45/VPSCoop"
 }
 
-func expectedAssetName() string {
+func expectedAssetName(isDesktop bool) string {
+	if isDesktop {
+		if runtime.GOOS == "darwin" {
+			return fmt.Sprintf("VPSCoop-darwin-%s.dmg", runtime.GOARCH)
+		}
+		name := fmt.Sprintf("vpscoop-desktop-%s-%s", runtime.GOOS, runtime.GOARCH)
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		return name
+	}
 	name := fmt.Sprintf("vpscoop-%s-%s", runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
 		name += ".exe"
@@ -133,7 +151,60 @@ func checkDirWritable(execPath string) error {
 	return nil
 }
 
-func fetchLatestRelease(ctx context.Context, repo string) (*ghRelease, error) {
+func fetchLatestReleaseByRedirect(ctx context.Context, repo string, isDesktop bool) (*ghRelease, error) {
+	u := fmt.Sprintf("https://github.com/%s/releases/latest", repo)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "VPSCoop-Updater/"+version.Version)
+
+	client := &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	loc := resp.Header.Get("Location")
+	idx := strings.LastIndex(loc, "/tag/")
+	if idx < 0 {
+		return nil, fmt.Errorf("无法从 GitHub Releases 重定向解析版本号 (HTTP %d)", resp.StatusCode)
+	}
+	tag := strings.TrimSpace(loc[idx+len("/tag/"):])
+	if tag == "" {
+		return nil, errors.New("未解析到有效发布版本号")
+	}
+	assetName := expectedAssetName(isDesktop)
+	return &ghRelease{
+		TagName: tag,
+		Name:    tag,
+		HTMLURL: fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, tag),
+		Assets: []ghAsset{
+			{
+				Name:               assetName,
+				BrowserDownloadURL: fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", repo, tag, assetName),
+			},
+		},
+	}, nil
+}
+
+func fetchLatestRelease(ctx context.Context, repo string, isDesktop bool, forceRefresh bool) (*ghRelease, error) {
+	if !forceRefresh {
+		releaseCacheMu.Lock()
+		if releaseCacheVal != nil && releaseCacheRepo == repo && time.Since(releaseCacheAt) < 2*time.Minute {
+			cached := releaseCacheVal
+			releaseCacheMu.Unlock()
+			return cached, nil
+		}
+		releaseCacheMu.Unlock()
+	}
+
 	url := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -141,11 +212,14 @@ func fetchLatestRelease(ctx context.Context, repo string) (*ghRelease, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "VPSCoop-Updater/"+version.Version)
+	if tok := strings.TrimSpace(os.Getenv("GITHUB_TOKEN")); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return fetchLatestReleaseByRedirect(ctx, repo, isDesktop)
 	}
 	defer resp.Body.Close()
 
@@ -154,12 +228,26 @@ func fetchLatestRelease(ctx context.Context, repo string) (*ghRelease, error) {
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		// Fall back to GitHub web redirect (not subject to 60/hr REST API rate limit)
+		if fallback, fbErr := fetchLatestReleaseByRedirect(ctx, repo, isDesktop); fbErr == nil {
+			releaseCacheMu.Lock()
+			releaseCacheAt = time.Now()
+			releaseCacheRepo = repo
+			releaseCacheVal = fallback
+			releaseCacheMu.Unlock()
+			return fallback, nil
+		}
 		return nil, fmt.Errorf("GitHub API 返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var rel ghRelease
 	if err := json.Unmarshal(body, &rel); err != nil {
 		return nil, err
 	}
+	releaseCacheMu.Lock()
+	releaseCacheAt = time.Now()
+	releaseCacheRepo = repo
+	releaseCacheVal = &rel
+	releaseCacheMu.Unlock()
 	return &rel, nil
 }
 
@@ -191,14 +279,20 @@ func validBinaryMagic(head []byte) bool {
 }
 
 func (s *Server) handleUpgradeCheck(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	isDesktop := s.desktopOS != ""
+	hasRestart := s.onRestart != nil
+	s.mu.RUnlock()
+
 	repo := getUpdateRepo()
-	rel, err := fetchLatestRelease(r.Context(), repo)
+	forceRefresh := r.URL.Query().Get("refresh") == "1"
+	rel, err := fetchLatestRelease(r.Context(), repo, isDesktop, forceRefresh)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "检查更新失败: "+err.Error())
 		return
 	}
 
-	assetName := expectedAssetName()
+	assetName := expectedAssetName(isDesktop)
 	asset := findAsset(rel, assetName)
 	execPath, execErr := resolveExecPath()
 
@@ -221,6 +315,10 @@ func (s *Server) handleUpgradeCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case isDesktop && runtime.GOOS == "darwin":
+		res.Reason = "macOS 桌面端 (.dmg) 请点击下方链接下载最新安装包覆盖安装"
+	case isDesktop && !hasRestart:
+		res.Reason = "桌面端暂不支持热替换重启，请点击下方链接下载最新版本覆盖安装"
 	case execErr != nil:
 		res.Reason = "无法定位当前可执行文件路径: " + execErr.Error()
 	case asset == nil:
@@ -235,13 +333,17 @@ func (s *Server) handleUpgradeCheck(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpgradeApply(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	isDesktop := s.desktopOS != ""
+	s.mu.RUnlock()
+
 	var body struct {
 		Force bool `json:"force"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
 	repo := getUpdateRepo()
-	rel, err := fetchLatestRelease(r.Context(), repo)
+	rel, err := fetchLatestRelease(r.Context(), repo, isDesktop, true)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "获取最新版本信息失败: "+err.Error())
 		return
@@ -251,7 +353,7 @@ func (s *Server) handleUpgradeApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	assetName := expectedAssetName()
+	assetName := expectedAssetName(isDesktop)
 	asset := findAsset(rel, assetName)
 	if asset == nil || asset.BrowserDownloadURL == "" {
 		writeError(w, http.StatusNotFound, fmt.Sprintf("未找到适配 %s/%s 的安装包 (%s)", runtime.GOOS, runtime.GOARCH, assetName))

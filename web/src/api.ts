@@ -451,7 +451,7 @@ export const api = {
       method: 'DELETE',
     }),
 
-  checkUpgrade: () =>
+  checkUpgrade: (refresh = false) =>
     request<{
       currentVersion: string;
       latestVersion: string;
@@ -467,7 +467,7 @@ export const api = {
       reason?: string;
       execPath: string;
       repo: string;
-    }>('/api/system/upgrade/check'),
+    }>(`/api/system/upgrade/check${refresh ? '?refresh=1' : ''}`),
 
   applyUpgrade: (force = false) =>
     request<{ ok: boolean; version: string; restarting: boolean }>('/api/system/upgrade/apply', {
