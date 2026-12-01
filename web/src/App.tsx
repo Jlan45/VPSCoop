@@ -433,6 +433,13 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100">
       {isMacDesktop && (
         <div
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            const w = window as any;
+            if (w.webkit?.messageHandlers?.external?.postMessage) {
+              w.webkit.messageHandlers.external.postMessage('drag');
+            }
+          }}
           className="flex h-9 w-full shrink-0 select-none items-center border-b border-white/[0.08] bg-[#0c0c0f] pl-20 pr-4 text-[11px] font-medium text-zinc-500"
           style={{ '--wails-draggable': 'drag', WebkitAppRegion: 'drag' } as React.CSSProperties}
         >
