@@ -105,11 +105,19 @@ html.light .bg-\[\#0e0e11\],
 html.light .bg-\[\#0b0b0e\],
 html.light .bg-\[\#0d0d10\],
 html.light .bg-\[\#111114\],
+html.light .bg-\[\#111114\]\/80,
 html.light .bg-\[\#111115\],
 html.light .bg-\[\#101014\],
 html.light .bg-\[\#101013\],
 html.light .bg-\[\#16161b\] {
   background-color: var(--vp-bg-surface) !important;
+}
+
+html.light .bg-\[\#141418\],
+html.light .bg-\[\#18181d\],
+html.light .bg-\[\#070709\],
+html.light .bg-\[\#08080b\] {
+  background-color: var(--vp-bg-input) !important;
 }
 
 html.light .hover\:bg-\[\#141418\]:hover {
@@ -139,6 +147,7 @@ html.light .bg-white\/\[0\.04\] {
 }
 
 html.light .bg-white\/\[0\.05\],
+html.light .bg-white\/\[0\.06\],
 html.light .bg-white\/\[0\.08\],
 html.light .bg-white\/\[0\.1\] {
   background-color: var(--vp-bg-active) !important;

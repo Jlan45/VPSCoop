@@ -372,7 +372,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                       ? isWarn
                         ? 'border-amber-500/30 bg-[#111114]'
                         : 'border-white/[0.08] bg-[#111114]'
-                      : 'border-red-500/20 bg-[#111114]/80'
+                      : 'border-red-500/25 bg-[#111114]'
                   }`}
                 >
                   <div className="space-y-3">
