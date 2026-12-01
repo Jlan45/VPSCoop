@@ -46,6 +46,7 @@ func main() {
 	}
 	localAddr := ln.Addr().String()
 	srv.SetListenAddr(localAddr)
+	srv.SetDesktopOS(runtime.GOOS)
 
 	httpServer := &http.Server{Handler: handler}
 	go func() {
@@ -55,9 +56,6 @@ func main() {
 	}()
 
 	localURL := fmt.Sprintf("http://%s/", localAddr)
-	if runtime.GOOS == "darwin" {
-		localURL = fmt.Sprintf("http://%s/?desktop=mac", localAddr)
-	}
 	log.Printf("VPSCoop desktop backend listening on %s (data: %s)", localURL, dataDir)
 
 	err = wails.Run(&options.App{

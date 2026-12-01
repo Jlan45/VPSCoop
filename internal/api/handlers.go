@@ -43,6 +43,7 @@ type Server struct {
 	store         store.DataStore
 	dataDir       string
 	listenAddr    string
+	desktopOS     string
 	sessionSecret []byte
 	sshMgr        *sshclient.Manager
 	agentMgr      *agent.Manager
@@ -53,6 +54,13 @@ type Server struct {
 func (s *Server) SetListenAddr(addr string) {
 	s.mu.Lock()
 	s.listenAddr = addr
+	s.mu.Unlock()
+}
+
+// SetDesktopOS records the host OS when running inside the Wails desktop shell.
+func (s *Server) SetDesktopOS(osName string) {
+	s.mu.Lock()
+	s.desktopOS = osName
 	s.mu.Unlock()
 }
 
@@ -1463,6 +1471,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.store
 	unlocked := st != nil
 	remoteMode := st != nil && st.IsRemote()
+	desktopOS := s.desktopOS
 	s.mu.RUnlock()
 
 	initialized := unlocked
@@ -1478,6 +1487,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"authenticated": authenticated,
 		"remoteMode":    remoteMode,
 		"remoteUrl":     s.savedRemoteURL(),
+		"desktopOS":     desktopOS,
 		"version":       version.Version,
 	})
 }

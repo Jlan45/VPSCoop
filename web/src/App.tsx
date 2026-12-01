@@ -60,6 +60,7 @@ export default function App() {
     authenticated: boolean;
     remoteMode?: boolean;
     remoteUrl?: string;
+    desktopOS?: string;
     version?: string;
   } | null>(null);
   const [hosts, setHosts] = useState<Host[]>([]);
@@ -115,14 +116,7 @@ export default function App() {
     }
   };
 
-  const [isMacDesktop] = useState<boolean>(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('desktop') === 'mac') {
-      window.sessionStorage.setItem('vpscoop-mac-desktop', '1');
-      return true;
-    }
-    return window.sessionStorage.getItem('vpscoop-mac-desktop') === '1';
-  });
+  const isMacDesktop = authState?.desktopOS === 'darwin';
 
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = window.localStorage.getItem('vpscoop-theme');
@@ -442,8 +436,8 @@ export default function App() {
       >
         {isMacDesktop && (
           <div
-            className="h-8 w-full shrink-0 select-none"
-            style={{ '--wails-draggable': 'drag' } as React.CSSProperties}
+            className="h-9 w-full shrink-0 select-none"
+            style={{ '--wails-draggable': 'drag', WebkitAppRegion: 'drag' } as React.CSSProperties}
           />
         )}
         {/* Brand */}

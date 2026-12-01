@@ -26,6 +26,7 @@ export const api = {
       authenticated: boolean;
       remoteMode?: boolean;
       remoteUrl?: string;
+      desktopOS?: string;
       version?: string;
     }>('/api/auth/status'),
 
