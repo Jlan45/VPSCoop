@@ -40,6 +40,10 @@ func main() {
 	}
 
 	srv := api.NewServer(st, dataDir)
+	defer srv.Close()
+	if st != nil {
+		srv.SyncMonitor()
+	}
 	handler := app.BuildHandler(srv, distFS)
 
 	addr := os.Getenv("VPSCOOP_ADDR")

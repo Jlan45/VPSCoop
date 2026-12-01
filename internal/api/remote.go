@@ -79,6 +79,9 @@ func (s *Server) handleAuthRemote(w http.ResponseWriter, r *http.Request) {
 	s.store = rs
 	s.mu.Unlock()
 
+	if s.monitorMgr != nil {
+		s.monitorMgr.StopAll()
+	}
 	s.saveRemoteURL(rs.BaseURL())
 	s.issueSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{

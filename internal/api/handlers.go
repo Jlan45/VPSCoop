@@ -29,6 +29,7 @@ import (
 	"vpscoop/internal/importer"
 	"vpscoop/internal/keys"
 	"vpscoop/internal/mcp"
+	"vpscoop/internal/monitor"
 	"vpscoop/internal/scp"
 	sshclient "vpscoop/internal/ssh"
 	"vpscoop/internal/store"
@@ -47,6 +48,7 @@ type Server struct {
 	sessionSecret []byte
 	sshMgr        *sshclient.Manager
 	agentMgr      *agent.Manager
+	monitorMgr    *monitor.Manager
 	onRestart     func(execPath string)
 }
 
@@ -62,6 +64,26 @@ func (s *Server) SetDesktopOS(osName string) {
 	s.mu.Lock()
 	s.desktopOS = osName
 	s.mu.Unlock()
+	if s.monitorMgr != nil && osName != "" {
+		s.monitorMgr.SetDesktopMode(true)
+	}
+}
+
+// SyncMonitor synchronizes background monitoring workers with the current host vault.
+func (s *Server) SyncMonitor() {
+	if s.monitorMgr != nil {
+		go s.monitorMgr.SyncHosts()
+	}
+}
+
+// Close releases background monitor and SSH resources cleanly on shutdown.
+func (s *Server) Close() {
+	if s.monitorMgr != nil {
+		s.monitorMgr.Close()
+	}
+	if s.sshMgr != nil {
+		s.sshMgr.CloseAll()
+	}
 }
 
 // SetRestartHandler registers a callback invoked after an in-place binary upgrade.
@@ -73,13 +95,19 @@ func (s *Server) SetRestartHandler(fn func(execPath string)) {
 func NewServer(s store.DataStore, dataDir string) *Server {
 	sec := make([]byte, 32)
 	_, _ = rand.Read(sec)
-	return &Server{
+	srv := &Server{
 		store:         s,
 		dataDir:       dataDir,
 		sessionSecret: sec,
 		sshMgr:        sshclient.NewManager(),
 		agentMgr:      agent.NewManager(dataDir),
 	}
+	srv.monitorMgr = monitor.NewManager(dataDir, false, func() store.DataStore {
+		srv.mu.RLock()
+		defer srv.mu.RUnlock()
+		return srv.store
+	})
+	return srv
 }
 
 const sessionCookieName = "vpscoop_session"
@@ -229,6 +257,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/ws/agent", s.requireInit(s.handleAgentWS))
 
 	s.registerRemoteSyncRoutes(mux)
+	s.registerMonitorRoutes(mux)
 
 	mcpHandler := mcp.NewHTTPHandlerWithDataDir(func() store.DataStore {
 		s.mu.RLock()
@@ -279,6 +308,7 @@ func (s *Server) handleCreateHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.SyncMonitor()
 	writeJSON(w, http.StatusCreated, created)
 }
 
@@ -302,6 +332,7 @@ func (s *Server) handleUpdateHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.SyncMonitor()
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -316,6 +347,7 @@ func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.SyncMonitor()
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -1540,6 +1572,7 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.store = st
+	s.SyncMonitor()
 	s.issueSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "initialized": true, "unlocked": true, "authenticated": true})
 }
@@ -1587,11 +1620,15 @@ func (s *Server) handleAuthUnlock(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
+	s.SyncMonitor()
 	s.issueSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "initialized": true, "unlocked": true, "authenticated": true})
 }
 
 func (s *Server) handleAuthLock(w http.ResponseWriter, r *http.Request) {
+	if s.monitorMgr != nil {
+		s.monitorMgr.StopAll()
+	}
 	s.sshMgr.CloseAll()
 	s.mu.Lock()
 	if s.store != nil {

@@ -24,6 +24,8 @@ interface AgentDrawerProps {
   onClose: () => void;
   hosts: Host[];
   onHostsChanged: () => void | Promise<void>;
+  initialPrompt?: string;
+  onConsumeInitialPrompt?: () => void;
 }
 
 interface ImageAttachment {
@@ -191,6 +193,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
   onClose,
   hosts,
   onHostsChanged,
+  initialPrompt,
+  onConsumeInitialPrompt,
 }) => {
   const [statusLoading, setStatusLoading] = useState(false);
   const [agentAvailable, setAgentAvailable] = useState<boolean | null>(null);
@@ -212,6 +216,13 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mutatedInTurnRef = useRef(false);
+
+  useEffect(() => {
+    if (open && initialPrompt) {
+      setInput(initialPrompt);
+      onConsumeInitialPrompt?.();
+    }
+  }, [open, initialPrompt, onConsumeInitialPrompt]);
 
   const sendRPC = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current;

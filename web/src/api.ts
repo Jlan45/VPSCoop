@@ -1,4 +1,18 @@
-import type { FileEntry, Host, HostInput, Invoice, KeyCheckResult, NetworkReport, SSHKey, TailscaleStatus } from './types';
+import type {
+  AlertConfig,
+  AlertEvent,
+  FileEntry,
+  Host,
+  HostInput,
+  HostInspect,
+  Invoice,
+  KeyCheckResult,
+  MetricsPoint,
+  MonitorSnapshot,
+  NetworkReport,
+  SSHKey,
+  TailscaleStatus,
+} from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -466,4 +480,62 @@ export const api = {
     request<{ available: boolean; piPath?: string; running: boolean; error?: string }>(
       '/api/agent/status'
     ),
+
+  getMonitorSnapshot: () => request<MonitorSnapshot>('/api/monitor/snapshot'),
+
+  setMonitorPaused: (paused: boolean) =>
+    request<{ ok: boolean; paused: boolean }>('/api/monitor/pause', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paused }),
+    }),
+
+  getMonitorHistory: (hostId: string, range: '1h' | '24h' | '7d' = '24h') =>
+    request<{ hostId: string; range: string; points: MetricsPoint[] }>(
+      `/api/monitor/hosts/${encodeURIComponent(hostId)}/history?range=${encodeURIComponent(range)}`
+    ),
+
+  inspectHost: (hostId: string, endpointId?: string) =>
+    request<HostInspect>(
+      `/api/monitor/hosts/${encodeURIComponent(hostId)}/inspect${endpointId ? `?endpointId=${encodeURIComponent(endpointId)}` : ''}`,
+      { method: 'POST' }
+    ),
+
+  killHostProcess: (hostId: string, pid: number, signal: 'TERM' | 'KILL' = 'TERM') =>
+    request<{ ok: boolean }>(`/api/monitor/hosts/${encodeURIComponent(hostId)}/process/kill`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pid, signal }),
+    }),
+
+  dockerHostAction: (hostId: string, containerId: string, action: 'start' | 'stop' | 'restart') =>
+    request<{ ok: boolean }>(`/api/monitor/hosts/${encodeURIComponent(hostId)}/docker/action`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ containerId, action }),
+    }),
+
+  dockerHostLogs: (hostId: string, containerId: string, tail = 100) =>
+    request<{ logs: string }>(
+      `/api/monitor/hosts/${encodeURIComponent(hostId)}/docker/${encodeURIComponent(containerId)}/logs?tail=${tail}`
+    ),
+
+  getAlertConfig: () => request<AlertConfig>('/api/monitor/alerts/config'),
+
+  saveAlertConfig: (cfg: AlertConfig) =>
+    request<{ ok: boolean }>('/api/monitor/alerts/config', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg),
+    }),
+
+  testAlertConfig: (cfg: AlertConfig) =>
+    request<{ ok: boolean }>('/api/monitor/alerts/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cfg),
+    }),
+
+  listAlertEvents: () =>
+    request<{ events: AlertEvent[] }>('/api/monitor/alerts/events').then((r) => r.events || []),
 };

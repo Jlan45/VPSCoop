@@ -149,3 +149,115 @@ export interface NetworkReport {
   asn: string;
   routes: CarrierRoute[];
 }
+
+export interface MetricsPoint {
+  ts: number;
+  cpu: number;
+  mem: number;
+  disk: number;
+  rxBps: number;
+  txBps: number;
+  latencyMs: number;
+  online: boolean;
+}
+
+export interface HostMetrics {
+  hostId: string;
+  hostName: string;
+  online: boolean;
+  error?: string;
+  latencyMs: number;
+  cpuPercent: number;
+  memUsedBytes: number;
+  memTotalBytes: number;
+  memPercent: number;
+  swapUsedBytes: number;
+  swapTotalBytes: number;
+  diskUsedBytes: number;
+  diskTotalBytes: number;
+  diskPercent: number;
+  netRxBps: number;
+  netTxBps: number;
+  netRxTotal: number;
+  netTxTotal: number;
+  monthRxBytes: number;
+  monthTxBytes: number;
+  trafficQuotaGB?: number;
+  load1: number;
+  load5: number;
+  load15: number;
+  uptimeSec: number;
+  updatedAt: number;
+  history: MetricsPoint[];
+}
+
+export interface MonitorCapabilities {
+  mode: 'server' | 'desktop-remote' | 'desktop-local';
+  persistentHistory: boolean;
+  alerts: boolean;
+  monthlyTraffic: boolean;
+  localInspect: boolean;
+}
+
+export interface MonitorSnapshot {
+  capabilities: MonitorCapabilities;
+  metrics: HostMetrics[];
+  paused: boolean;
+}
+
+export interface ProcessInfo {
+  pid: number;
+  user: string;
+  cpu: number;
+  mem: number;
+  rssKb: number;
+  command: string;
+}
+
+export interface PortInfo {
+  proto: string;
+  localAddr: string;
+  public: boolean;
+  process: string;
+}
+
+export interface ContainerInfo {
+  id: string;
+  name: string;
+  image: string;
+  status: string;
+  state: string;
+}
+
+export interface HostInspect {
+  hostId: string;
+  collectedAt: number;
+  processes: ProcessInfo[];
+  ports: PortInfo[];
+  containers: ContainerInfo[];
+  hasDocker: boolean;
+}
+
+export interface AlertConfig {
+  enabled: boolean;
+  offlineEnabled: boolean;
+  cpuThreshold: number;
+  memThreshold: number;
+  diskThreshold: number;
+  trafficWarnPercent: number;
+  cooldownMinutes: number;
+  telegramBotToken: string;
+  telegramChatId: string;
+  webhookUrl: string;
+  hostTrafficQuotasGB: Record<string, number>;
+}
+
+export interface AlertEvent {
+  id: number;
+  hostId: string;
+  hostName: string;
+  kind: string;
+  severity: string;
+  message: string;
+  createdAt: number;
+}

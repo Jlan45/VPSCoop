@@ -78,6 +78,7 @@ func main() {
 			}),
 		},
 		OnShutdown: func(ctx context.Context) {
+			srv.Close()
 			_ = httpServer.Close()
 			if st != nil {
 				_ = st.Close()

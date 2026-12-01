@@ -30,9 +30,10 @@ import {
   List,
   Menu,
   ArrowUpCircle,
+  Radar,
 } from 'lucide-react';
 import { api } from './api';
-import type { Currency, Host, HostEndpoint, HostInput, SSHKey, WorkspaceTab } from './types';
+import type { Currency, Host, HostEndpoint, HostInput, HostMetrics, MonitorCapabilities, SSHKey, WorkspaceTab } from './types';
 import { CURRENCY_SYMBOLS, formatCost, getExpiryInfo, toMonthlyEquivalent } from './utils/format';
 import { SetupScreen } from './components/SetupScreen';
 
@@ -50,8 +51,17 @@ const McpModal = lazy(() => import('./components/McpModal').then((m) => ({ defau
 const AgentDrawer = lazy(() => import('./components/AgentDrawer').then((m) => ({ default: m.AgentDrawer })));
 const NetworkModal = lazy(() => import('./components/NetworkModal').then((m) => ({ default: m.NetworkModal })));
 const UpgradeModal = lazy(() => import('./components/UpgradeModal').then((m) => ({ default: m.UpgradeModal })));
+const MonitorView = lazy(() => import('./components/MonitorView').then((m) => ({ default: m.MonitorView })));
+const HostInspectorDrawer = lazy(() => import('./components/HostInspectorDrawer').then((m) => ({ default: m.HostInspectorDrawer })));
+const AlertSettingsModal = lazy(() => import('./components/AlertSettingsModal').then((m) => ({ default: m.AlertSettingsModal })));
 
-type MainSection = 'hosts' | 'keys' | 'billing';
+type MainSection = 'hosts' | 'monitor' | 'keys' | 'billing';
+
+function formatMiniRate(bps: number): string {
+  if (!bps || bps < 1024) return `${Math.max(0, bps || 0).toFixed(0)}B/s`;
+  if (bps < 1024 * 1024) return `${(bps / 1024).toFixed(0)}K/s`;
+  return `${(bps / (1024 * 1024)).toFixed(1)}M/s`;
+}
 
 export default function App() {
   const [authState, setAuthState] = useState<{
@@ -86,9 +96,16 @@ export default function App() {
   const [backupOpen, setBackupOpen] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [agentInitialPrompt, setAgentInitialPrompt] = useState('');
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [upgradeInfo, setUpgradeInfo] = useState<any>(null);
   const [networkHost, setNetworkHost] = useState<Host | null>(null);
+  const [inspectHost, setInspectHost] = useState<Host | null>(null);
+  const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
+  const [metricsMap, setMetricsMap] = useState<Record<string, HostMetrics>>({});
+  const [monitorCaps, setMonitorCaps] = useState<MonitorCapabilities | null>(null);
+  const [monitorConnected, setMonitorConnected] = useState(false);
+  const [monitorPaused, setMonitorPaused] = useState(false);
   const [mcpCopied, setMcpCopied] = useState(false);
 
   const handleQuickCopyMcp = async () => {
@@ -238,6 +255,60 @@ export default function App() {
         setAuthState({ initialized: true, unlocked: false, authenticated: false });
       });
   }, [fetchHosts, fetchKeys, fetchWorkspaceTabs]);
+
+  // Subscribe to real-time monitoring SSE stream when unlocked & authenticated
+  useEffect(() => {
+    if (!authState?.initialized || !authState?.unlocked || !authState?.authenticated) {
+      setMonitorConnected(false);
+      return;
+    }
+    const es = new EventSource('/api/monitor/stream');
+    es.onopen = () => setMonitorConnected(true);
+    es.onerror = () => setMonitorConnected(false);
+    es.addEventListener('snapshot', (e: MessageEvent) => {
+      try {
+        const snap = JSON.parse(e.data);
+        if (snap.capabilities) setMonitorCaps(snap.capabilities);
+        if (typeof snap.paused === 'boolean') setMonitorPaused(snap.paused);
+        if (Array.isArray(snap.metrics)) {
+          const next: Record<string, HostMetrics> = {};
+          snap.metrics.forEach((m: HostMetrics) => {
+            next[m.hostId] = m;
+          });
+          setMetricsMap(next);
+        }
+      } catch {
+        // ignore malformed event
+      }
+    });
+    es.addEventListener('metric', (e: MessageEvent) => {
+      try {
+        const m: HostMetrics = JSON.parse(e.data);
+        setMetricsMap((prev) => ({ ...prev, [m.hostId]: m }));
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      es.close();
+      setMonitorConnected(false);
+    };
+  }, [authState?.initialized, authState?.unlocked, authState?.authenticated]);
+
+  const handleToggleMonitorPause = async () => {
+    const next = !monitorPaused;
+    try {
+      await api.setMonitorPaused(next);
+      setMonitorPaused(next);
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const onlineHostCount = useMemo(
+    () => hosts.filter((h) => metricsMap[h.id]?.online).length,
+    [hosts, metricsMap]
+  );
 
   const groups = useMemo(() => {
     const set = new Set<string>();
@@ -539,6 +610,30 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
+              setSection('monitor');
+              setActiveTabId('main');
+            }}
+            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition ${
+              activeTabId === 'main' && section === 'monitor'
+                ? 'bg-white/[0.08] text-zinc-100'
+                : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Activity className="h-4 w-4 text-emerald-400" />
+              实时监控 (Monitor)
+            </span>
+            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-emerald-400">
+              {monitorConnected && !monitorPaused && (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+              )}
+              {onlineHostCount}/{hosts.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               setSection('keys');
               setActiveTabId('main');
             }}
@@ -699,6 +794,11 @@ export default function App() {
                   <Server className="h-3.5 w-3.5 text-emerald-400" />
                   <span>主机库</span>
                 </>
+              ) : section === 'monitor' ? (
+                <>
+                  <Activity className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>实时监控</span>
+                </>
               ) : section === 'keys' ? (
                 <>
                   <KeyRound className="h-3.5 w-3.5 text-violet-400" />
@@ -794,7 +894,20 @@ export default function App() {
           {/* Main Vault / Billing View */}
           <div className={activeTabId === 'main' ? 'h-full' : 'hidden'}>
             <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-zinc-500">加载中...</div>}>
-            {section === 'billing' ? (
+            {section === 'monitor' ? (
+              <MonitorView
+                hosts={hosts}
+                metricsMap={metricsMap}
+                capabilities={monitorCaps}
+                connected={monitorConnected}
+                paused={monitorPaused}
+                onTogglePause={handleToggleMonitorPause}
+                onOpenInspect={(h) => setInspectHost(h)}
+                onOpenSsh={openSshTab}
+                onOpenScp={openScpTab}
+                onOpenAlertSettings={() => setAlertSettingsOpen(true)}
+              />
+            ) : section === 'billing' ? (
               <BillingView
                 hosts={hosts}
                 onEditHost={(h) => {
@@ -1116,6 +1229,34 @@ export default function App() {
                                     <Copy className="h-3 w-3 shrink-0 opacity-50" />
                                   )}
                                 </button>
+
+                                {metricsMap[h.id] && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectHost(h)}
+                                    className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5 font-mono text-[10px] transition hover:border-emerald-500/30 hover:bg-white/[0.04]"
+                                    title="点击打开单机实时透视面板"
+                                  >
+                                    {metricsMap[h.id].online ? (
+                                      <>
+                                        <span className="inline-flex items-center gap-1.5 text-zinc-300">
+                                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                                          <span>CPU {metricsMap[h.id].cpuPercent.toFixed(0)}%</span>
+                                          <span className="text-zinc-600">·</span>
+                                          <span>RAM {metricsMap[h.id].memPercent.toFixed(0)}%</span>
+                                        </span>
+                                        <span className="truncate text-zinc-400">
+                                          ↑{formatMiniRate(metricsMap[h.id].netTxBps)} ↓{formatMiniRate(metricsMap[h.id].netRxBps)}
+                                        </span>
+                                      </>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1.5 text-red-400">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-red-400" />
+                                        离线 · 点击查看
+                                      </span>
+                                    )}
+                                  </button>
+                                )}
                               </div>
 
                               {/* Meta Badges */}
@@ -1193,6 +1334,14 @@ export default function App() {
                             <div className="mt-4 space-y-2.5 border-t border-white/[0.06] pt-2.5">
                               <div className="flex items-center justify-between gap-1">
                                 <div className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectHost(h)}
+                                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/[0.06] hover:text-violet-400"
+                                    title="单机实时透视 (进程 / Docker / 端口)"
+                                  >
+                                    <Radar className="h-3.5 w-3.5" />
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => setNetworkHost(h)}
@@ -1377,6 +1526,27 @@ export default function App() {
           onClose={() => setAgentOpen(false)}
           hosts={hosts}
           onHostsChanged={fetchHosts}
+          initialPrompt={agentInitialPrompt}
+          onConsumeInitialPrompt={() => setAgentInitialPrompt('')}
+        />
+
+        <HostInspectorDrawer
+          host={inspectHost}
+          metrics={inspectHost ? metricsMap[inspectHost.id] : undefined}
+          persistentHistory={Boolean(monitorCaps?.persistentHistory)}
+          onClose={() => setInspectHost(null)}
+          onAiDiagnose={(prompt) => {
+            setInspectHost(null);
+            setAgentInitialPrompt(prompt);
+            setAgentOpen(true);
+          }}
+        />
+
+        <AlertSettingsModal
+          open={alertSettingsOpen}
+          hosts={hosts}
+          alertsSupported={Boolean(monitorCaps?.alerts)}
+          onClose={() => setAlertSettingsOpen(false)}
         />
 
         <UpgradeModal

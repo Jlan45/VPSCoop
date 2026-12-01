@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -368,4 +369,51 @@ func (r *RemoteStore) GetMeta(key string) (string, error) {
 
 func (r *RemoteStore) SetMeta(key, val string) error {
 	return r.doJSON(http.MethodPut, "/api/meta/"+url.PathEscape(key), map[string]string{"value": val}, nil)
+}
+
+// GetRemoteJSON issues an authenticated GET request to the remote VPSCoop server and decodes JSON into out.
+func (r *RemoteStore) GetRemoteJSON(path string, out any) error {
+	return r.doJSON(http.MethodGet, path, nil, out)
+}
+
+// PostRemoteJSON issues an authenticated POST request to the remote VPSCoop server.
+func (r *RemoteStore) PostRemoteJSON(path string, payload any, out any) error {
+	return r.doJSON(http.MethodPost, path, payload, out)
+}
+
+// PutRemoteJSON issues an authenticated PUT request to the remote VPSCoop server.
+func (r *RemoteStore) PutRemoteJSON(path string, payload any, out any) error {
+	return r.doJSON(http.MethodPut, path, payload, out)
+}
+
+// OpenRemoteStream opens a long-lived HTTP stream (e.g. SSE) to the remote VPSCoop server using the authenticated cookie jar.
+func (r *RemoteStore) OpenRemoteStream(ctx context.Context, path string) (*http.Response, error) {
+	streamClient := &http.Client{
+		Jar: r.client.Jar,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	resp, err := streamClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusLocked {
+		_ = resp.Body.Close()
+		if authErr := r.authenticate(); authErr != nil {
+			return nil, authErr
+		}
+		req2, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		req2.Header.Set("Accept", "text/event-stream")
+		resp, err = streamClient.Do(req2)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return resp, nil
 }
