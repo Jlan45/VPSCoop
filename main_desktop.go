@@ -63,7 +63,9 @@ func main() {
 		MinHeight: 640,
 		AssetServer: &assetserver.Options{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				http.Redirect(w, r, localURL, http.StatusFound)
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusOK)
+				_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><script>window.location.replace(%q);</script></head><body style="background:#09090b"></body></html>`, localURL)
 			}),
 		},
 		OnShutdown: func(ctx context.Context) {
