@@ -116,6 +116,17 @@ export default function App() {
     }
   };
 
+  const [isMacDesktopFromQuery] = useState<boolean>(() => {
+    const p = new URLSearchParams(window.location.search).get('desktop');
+    if (p === 'darwin') {
+      window.sessionStorage.setItem('vpscoop-desktop-os', 'darwin');
+      return true;
+    }
+    return window.sessionStorage.getItem('vpscoop-desktop-os') === 'darwin';
+  });
+
+  const isMacDesktop = isMacDesktopFromQuery || authState?.desktopOS === 'darwin';
+
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     const saved = window.localStorage.getItem('vpscoop-theme');
     return saved === 'light' ? 'light' : 'dark';
@@ -419,7 +430,16 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#09090b] text-zinc-100">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100">
+      {isMacDesktop && (
+        <div
+          className="flex h-9 w-full shrink-0 select-none items-center border-b border-white/[0.08] bg-[#0c0c0f] pl-20 pr-4 text-[11px] font-medium text-zinc-500"
+          style={{ '--wails-draggable': 'drag', WebkitAppRegion: 'drag' } as React.CSSProperties}
+        >
+          <span>VPSCoop</span>
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* Left Sidebar (Desktop + Mobile Drawer) */}
       {mobileMenuOpen && (
         <div
@@ -1355,6 +1375,7 @@ export default function App() {
           onUpdated={fetchHosts}
         />
       </Suspense>
+      </div>
     </div>
   );
 }

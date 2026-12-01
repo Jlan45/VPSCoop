@@ -56,6 +56,9 @@ func main() {
 	}()
 
 	localURL := fmt.Sprintf("http://%s/", localAddr)
+	if runtime.GOOS == "darwin" {
+		localURL = fmt.Sprintf("http://%s/?desktop=darwin", localAddr)
+	}
 	log.Printf("VPSCoop desktop backend listening on %s (data: %s)", localURL, dataDir)
 
 	err = wails.Run(&options.App{
@@ -65,12 +68,7 @@ func main() {
 		MinWidth:  960,
 		MinHeight: 640,
 		Mac: &mac.Options{
-			TitleBar: &mac.TitleBar{
-				TitlebarAppearsTransparent: true,
-				HideTitle:                  true,
-				FullSizeContent:            false,
-				HideToolbarSeparator:       true,
-			},
+			TitleBar: mac.TitleBarHiddenInset(),
 		},
 		AssetServer: &assetserver.Options{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
