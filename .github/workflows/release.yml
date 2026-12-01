@@ -42,8 +42,8 @@ jobs:
         run: |
           CGO_ENABLED=0 go vet ./...
           CGO_ENABLED=0 go build -o vpscoop .
-          go vet -tags desktop,webkit2_41 ./...
-          go build -tags desktop,webkit2_41 -o vpscoop-desktop .
+          go vet -tags desktop,production,webkit2_41 ./...
+          go build -tags desktop,production,webkit2_41 -o vpscoop-desktop .
           go test ./...
 
   build-desktop:
@@ -56,25 +56,25 @@ jobs:
           - os: ubuntu-latest
             goos: linux
             goarch: amd64
-            tags: desktop,webkit2_41
+            tags: desktop,production,webkit2_41
             artifact: vpscoop-desktop-linux-amd64
             ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
           - os: macos-latest
             goos: darwin
             goarch: arm64
-            tags: desktop
+            tags: desktop,production
             artifact: vpscoop-desktop-darwin-arm64
             ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
           - os: macos-latest
             goos: darwin
             goarch: amd64
-            tags: desktop
+            tags: desktop,production
             artifact: vpscoop-desktop-darwin-amd64
             ldflags: "-s -w -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
           - os: windows-latest
             goos: windows
             goarch: amd64
-            tags: desktop
+            tags: desktop,production
             artifact: vpscoop-desktop-windows-amd64.exe
             ldflags: "-s -w -H windowsgui -X vpscoop/internal/version.Version=${GITHUB_REF_NAME}"
     runs-on: ${{ matrix.os }}
