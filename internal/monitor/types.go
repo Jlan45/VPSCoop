@@ -16,6 +16,8 @@ type MetricsPoint struct {
 type HostMetrics struct {
 	HostID          string         `json:"hostId"`
 	HostName        string         `json:"hostName"`
+	Source          string         `json:"source,omitempty"` // "agent" | "ssh"
+	AgentVersion    string         `json:"agentVersion,omitempty"`
 	Online          bool           `json:"online"`
 	Error           string         `json:"error,omitempty"`
 	LatencyMs       int64          `json:"latencyMs"`
@@ -134,4 +136,29 @@ type AlertEvent struct {
 	Severity  string `json:"severity"` // warn | critical | info
 	Message   string `json:"message"`
 	CreatedAt int64  `json:"createdAt"`
+}
+
+// AgentPushPayload is sent periodically by vpscoop-agent to POST /api/monitor/agent/push.
+type AgentPushPayload struct {
+	HostID         string  `json:"hostId"`
+	AgentVersion   string  `json:"agentVersion"`
+	CPUPercent     float64 `json:"cpuPercent"`
+	MemUsedBytes   uint64  `json:"memUsedBytes"`
+	MemTotalBytes  uint64  `json:"memTotalBytes"`
+	MemPercent     float64 `json:"memPercent"`
+	SwapUsedBytes  uint64  `json:"swapUsedBytes"`
+	SwapTotalBytes uint64  `json:"swapTotalBytes"`
+	DiskUsedBytes  uint64  `json:"diskUsedBytes"`
+	DiskTotalBytes uint64  `json:"diskTotalBytes"`
+	DiskPercent    float64 `json:"diskPercent"`
+	NetRxBps       float64 `json:"netRxBps"`
+	NetTxBps       float64 `json:"netTxBps"`
+	NetRxTotal     uint64  `json:"netRxTotal"`
+	NetTxTotal     uint64  `json:"netTxTotal"`
+	DeltaRx        uint64  `json:"deltaRx"`
+	DeltaTx        uint64  `json:"deltaTx"`
+	Load1          float64 `json:"load1"`
+	Load5          float64 `json:"load5"`
+	Load15         float64 `json:"load15"`
+	UptimeSec      uint64  `json:"uptimeSec"`
 }

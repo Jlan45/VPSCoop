@@ -538,4 +538,25 @@ export const api = {
 
   listAlertEvents: () =>
     request<{ events: AlertEvent[] }>('/api/monitor/alerts/events').then((r) => r.events || []),
+
+  getMonitorAgentInfo: (hostId: string, serverUrl?: string) =>
+    request<{ hostId: string; token: string; serverUrl: string; oneLiner: string; repo: string }>(
+      `/api/monitor/hosts/${encodeURIComponent(hostId)}/agent/info${serverUrl ? `?serverUrl=${encodeURIComponent(serverUrl)}` : ''}`
+    ),
+
+  installMonitorAgent: (hostId: string, serverUrl: string) =>
+    request<{ ok: boolean; output: string; serverUrl: string }>(
+      `/api/monitor/hosts/${encodeURIComponent(hostId)}/agent/install`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serverUrl }),
+      }
+    ),
+
+  uninstallMonitorAgent: (hostId: string) =>
+    request<{ ok: boolean; output: string }>(
+      `/api/monitor/hosts/${encodeURIComponent(hostId)}/agent/uninstall`,
+      { method: 'POST' }
+    ),
 };

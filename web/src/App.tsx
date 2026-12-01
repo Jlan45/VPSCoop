@@ -54,6 +54,7 @@ const UpgradeModal = lazy(() => import('./components/UpgradeModal').then((m) => 
 const MonitorView = lazy(() => import('./components/MonitorView').then((m) => ({ default: m.MonitorView })));
 const HostInspectorDrawer = lazy(() => import('./components/HostInspectorDrawer').then((m) => ({ default: m.HostInspectorDrawer })));
 const AlertSettingsModal = lazy(() => import('./components/AlertSettingsModal').then((m) => ({ default: m.AlertSettingsModal })));
+const AgentInstallModal = lazy(() => import('./components/AgentInstallModal').then((m) => ({ default: m.AgentInstallModal })));
 
 type MainSection = 'hosts' | 'monitor' | 'keys' | 'billing';
 
@@ -101,6 +102,7 @@ export default function App() {
   const [upgradeInfo, setUpgradeInfo] = useState<any>(null);
   const [networkHost, setNetworkHost] = useState<Host | null>(null);
   const [inspectHost, setInspectHost] = useState<Host | null>(null);
+  const [agentInstallHost, setAgentInstallHost] = useState<Host | null>(null);
   const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
   const [metricsMap, setMetricsMap] = useState<Record<string, HostMetrics>>({});
   const [monitorCaps, setMonitorCaps] = useState<MonitorCapabilities | null>(null);
@@ -903,6 +905,7 @@ export default function App() {
                 paused={monitorPaused}
                 onTogglePause={handleToggleMonitorPause}
                 onOpenInspect={(h) => setInspectHost(h)}
+                onOpenAgentInstall={(h) => setAgentInstallHost(h)}
                 onOpenSsh={openSshTab}
                 onOpenScp={openScpTab}
                 onOpenAlertSettings={() => setAlertSettingsOpen(true)}
@@ -1547,6 +1550,12 @@ export default function App() {
           hosts={hosts}
           alertsSupported={Boolean(monitorCaps?.alerts)}
           onClose={() => setAlertSettingsOpen(false)}
+        />
+
+        <AgentInstallModal
+          host={agentInstallHost}
+          metrics={agentInstallHost ? metricsMap[agentInstallHost.id] : undefined}
+          onClose={() => setAgentInstallHost(null)}
         />
 
         <UpgradeModal

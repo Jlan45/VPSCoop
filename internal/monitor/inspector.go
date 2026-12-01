@@ -56,9 +56,36 @@ func runSSHCommand(host store.HostWithSecrets, cmd string) (string, error) {
 	return stdout.String(), nil
 }
 
+func runSSHScript(host store.HostWithSecrets, script string) (string, error) {
+	client, err := sshclient.Dial(host)
+	if err != nil {
+		return "", err
+	}
+	defer client.Close()
+
+	session, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer session.Close()
+
+	var stdout, stderr bytes.Buffer
+	session.Stdin = strings.NewReader(script + "\n")
+	session.Stdout = &stdout
+	session.Stderr = &stderr
+	if err := session.Run("sh -s"); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return stdout.String(), fmt.Errorf("%s", msg)
+	}
+	return stdout.String(), nil
+}
+
 // InspectHost collects live processes, listening ports, and Docker containers via a single SSH call.
 func InspectHost(host store.HostWithSecrets) (*HostInspect, error) {
-	out, err := runSSHCommand(host, "sh -c '"+inspectScript+"'")
+	out, err := runSSHScript(host, inspectScript)
 	if err != nil && strings.TrimSpace(out) == "" {
 		return nil, err
 	}

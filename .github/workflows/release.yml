@@ -42,6 +42,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go vet ./...
           CGO_ENABLED=0 go build -o vpscoop .
+          CGO_ENABLED=0 go build -o vpscoop-agent ./cmd/vpscoop-agent
           go vet -tags desktop,production,webkit2_41 ./...
           go build -tags desktop,production,webkit2_41 -o vpscoop-desktop .
           go test ./...
@@ -215,6 +216,11 @@ jobs:
           build_target darwin amd64 ""
           build_target darwin arm64 ""
           build_target windows amd64 ".exe"
+
+          for arch in amd64 arm64; do
+            echo "Building vpscoop-agent linux/${arch} (${GITHUB_REF_NAME})..."
+            GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -ldflags="-s -w -X main.Version=${GITHUB_REF_NAME}" -o "dist/vpscoop-agent-linux-${arch}" ./cmd/vpscoop-agent
+          done
 
       - name: Download desktop artifacts
         uses: actions/download-artifact@v4

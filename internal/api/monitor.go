@@ -30,6 +30,12 @@ func (s *Server) registerMonitorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/monitor/alerts/config", s.requireInit(s.handleSaveAlertConfig))
 	mux.HandleFunc("POST /api/monitor/alerts/test", s.requireInit(s.handleTestAlert))
 	mux.HandleFunc("GET /api/monitor/alerts/events", s.requireInit(s.handleListAlertEvents))
+
+	// Agent push ingestion (authenticated via per-host Bearer token, no session cookie needed)
+	mux.HandleFunc("POST /api/monitor/agent/push", s.handleAgentPush)
+	mux.HandleFunc("GET /api/monitor/hosts/{id}/agent/info", s.requireInit(s.handleGetAgentInfo))
+	mux.HandleFunc("POST /api/monitor/hosts/{id}/agent/install", s.requireInit(s.handleInstallAgent))
+	mux.HandleFunc("POST /api/monitor/hosts/{id}/agent/uninstall", s.requireInit(s.handleUninstallAgent))
 }
 
 func (s *Server) remoteStore() *store.RemoteStore {
@@ -353,4 +359,143 @@ func (s *Server) handleListAlertEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": evs})
+}
+
+func (s *Server) handleAgentPush(w http.ResponseWriter, r *http.Request) {
+	s.mu.RLock()
+	st := s.store
+	s.mu.RUnlock()
+	if st == nil {
+		writeError(w, http.StatusLocked, "server locked")
+		return
+	}
+
+	var payload monitor.AgentPushPayload
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&payload); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid payload")
+		return
+	}
+
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	token := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	if !s.monitorMgr.VerifyAgentToken(payload.HostID, token) {
+		writeError(w, http.StatusUnauthorized, "invalid agent token")
+		return
+	}
+
+	s.monitorMgr.RecordAgentPush(payload)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) defaultServerBaseURL(r *http.Request) string {
+	if rs := s.remoteStore(); rs != nil {
+		return rs.BaseURL()
+	}
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+func (s *Server) handleGetAgentInfo(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	serverURL := strings.TrimSpace(r.URL.Query().Get("serverUrl"))
+	if serverURL == "" {
+		serverURL = s.defaultServerBaseURL(r)
+	}
+	serverURL = strings.TrimRight(serverURL, "/")
+
+	var token string
+	if rs := s.remoteStore(); rs != nil {
+		var remoteInfo struct {
+			Token string `json:"token"`
+		}
+		if err := rs.GetRemoteJSON("/api/monitor/hosts/"+url.PathEscape(id)+"/agent/info", &remoteInfo); err == nil && remoteInfo.Token != "" {
+			token = remoteInfo.Token
+		}
+	}
+	if token == "" {
+		token = s.monitorMgr.AgentTokenForHost(id)
+	}
+
+	repo := getUpdateRepo()
+	oneLiner := fmt.Sprintf(
+		`curl -fsSL "https://github.com/%s/releases/latest/download/vpscoop-agent-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" -o /usr/local/bin/vpscoop-agent && chmod +x /usr/local/bin/vpscoop-agent && /usr/local/bin/vpscoop-agent --server %q --host-id %q --token %q`,
+		repo, serverURL, id, token,
+	)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"hostId":    id,
+		"token":     token,
+		"serverUrl": serverURL,
+		"oneLiner":  oneLiner,
+		"repo":      repo,
+	})
+}
+
+func (s *Server) handleInstallAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		ServerURL string `json:"serverUrl"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	serverURL := strings.TrimRight(strings.TrimSpace(body.ServerURL), "/")
+	if serverURL == "" {
+		serverURL = s.defaultServerBaseURL(r)
+	}
+
+	host, err := s.store.GetHostWithSecrets(id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	var token string
+	if rs := s.remoteStore(); rs != nil {
+		var remoteInfo struct {
+			Token string `json:"token"`
+		}
+		if err := rs.GetRemoteJSON("/api/monitor/hosts/"+url.PathEscape(id)+"/agent/info", &remoteInfo); err == nil && remoteInfo.Token != "" {
+			token = remoteInfo.Token
+		}
+	}
+	if token == "" {
+		token = s.monitorMgr.AgentTokenForHost(id)
+	}
+
+	out, err := monitor.InstallAgentViaSSH(host, serverURL, token, getUpdateRepo())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("探针安装失败: %v\n%s", err, out))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"output":    out,
+		"serverUrl": serverURL,
+	})
+}
+
+func (s *Server) handleUninstallAgent(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	host, err := s.store.GetHostWithSecrets(id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	out, err := monitor.UninstallAgentViaSSH(host)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("探针卸载失败: %v\n%s", err, out))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "output": out})
 }

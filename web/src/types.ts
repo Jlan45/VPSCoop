@@ -164,6 +164,8 @@ export interface MetricsPoint {
 export interface HostMetrics {
   hostId: string;
   hostName: string;
+  source?: 'agent' | 'ssh';
+  agentVersion?: string;
   online: boolean;
   error?: string;
   latencyMs: number;

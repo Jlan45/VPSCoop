@@ -2,7 +2,12 @@ package monitor
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,27 +19,33 @@ const (
 	persistInterval    = 60 * time.Second
 	idleStopGrace      = 30 * time.Second
 	maxConcurrentDials = 8
+	agentTimeout       = 20 * time.Second
 )
 
-const alertConfigSettingKey = "monitor_alerts_v1"
+const (
+	alertConfigSettingKey = "monitor_alerts_v1"
+	agentSecretSettingKey = "monitor_agent_secret_v1"
+)
 
-// Manager orchestrates zero-agent SSH monitoring workers, in-memory sparkline history,
+// Manager orchestrates agent push ingestion, fallback SSH monitoring workers, in-memory sparkline history,
 // optional SQLite 24h/7d persistence, monthly traffic tracking, alerting, and SSE fan-out.
 type Manager struct {
-	mu           sync.RWMutex
-	getStore     func() store.DataStore
-	isDesktop    bool
-	storage      *Storage
-	evaluator    *alertEvaluator
-	alertCfg     AlertConfig
-	paused       bool
-	running      bool
-	idleTimer    *time.Timer
-	workers      map[string]context.CancelFunc
-	metrics      map[string]*HostMetrics
+	mu            sync.RWMutex
+	getStore      func() store.DataStore
+	isDesktop     bool
+	storage       *Storage
+	evaluator     *alertEvaluator
+	alertCfg      AlertConfig
+	agentSecret   string
+	paused        bool
+	running       bool
+	idleTimer     *time.Timer
+	workers       map[string]context.CancelFunc
+	metrics       map[string]*HostMetrics
 	lastPersisted map[string]time.Time
-	subscribers  map[chan HostMetrics]struct{}
-	dialSem      chan struct{}
+	lastAgentPush map[string]time.Time
+	subscribers   map[chan HostMetrics]struct{}
+	dialSem       chan struct{}
 }
 
 // NewManager creates a monitoring manager. In server mode (isDesktop=false), storage is opened
@@ -53,13 +64,139 @@ func NewManager(dataDir string, isDesktop bool, getStore func() store.DataStore)
 		workers:       make(map[string]context.CancelFunc),
 		metrics:       make(map[string]*HostMetrics),
 		lastPersisted: make(map[string]time.Time),
+		lastAgentPush: make(map[string]time.Time),
 		subscribers:   make(map[chan HostMetrics]struct{}),
 		dialSem:       make(chan struct{}, maxConcurrentDials),
 	}
 	if st != nil {
 		go m.pruneLoop()
 	}
+	go m.agentWatchdogLoop()
 	return m
+}
+
+func (m *Manager) agentWatchdogLoop() {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		now := time.Now()
+		var expired []struct {
+			id   string
+			name string
+		}
+		m.mu.RLock()
+		for id, last := range m.lastAgentPush {
+			if hm, ok := m.metrics[id]; ok && hm.Source == "agent" && hm.Online && now.Sub(last) > agentTimeout {
+				expired = append(expired, struct {
+					id   string
+					name string
+				}{id: id, name: hm.HostName})
+			}
+		}
+		m.mu.RUnlock()
+		for _, item := range expired {
+			m.recordOffline(item.id, item.name, "探针心跳超时 (>20s)")
+		}
+	}
+}
+
+func (m *Manager) ensureAgentSecret() string {
+	m.mu.RLock()
+	if m.agentSecret != "" {
+		sec := m.agentSecret
+		m.mu.RUnlock()
+		return sec
+	}
+	m.mu.RUnlock()
+
+	ds := m.getStore()
+	if ds != nil {
+		if raw, err := ds.GetSetting(agentSecretSettingKey); err == nil && strings.TrimSpace(raw) != "" {
+			m.mu.Lock()
+			m.agentSecret = strings.TrimSpace(raw)
+			m.mu.Unlock()
+			return strings.TrimSpace(raw)
+		}
+	}
+	buf := make([]byte, 32)
+	_, _ = rand.Read(buf)
+	sec := hex.EncodeToString(buf)
+	if ds != nil {
+		_ = ds.SetSetting(agentSecretSettingKey, sec)
+	}
+	m.mu.Lock()
+	m.agentSecret = sec
+	m.mu.Unlock()
+	return sec
+}
+
+// AgentTokenForHost returns the deterministic per-host bearer token derived from the vault's agent secret.
+func (m *Manager) AgentTokenForHost(hostID string) string {
+	sec := m.ensureAgentSecret()
+	mac := hmac.New(sha256.New, []byte(sec))
+	mac.Write([]byte(hostID))
+	return hex.EncodeToString(mac.Sum(nil))[:40]
+}
+
+// VerifyAgentToken checks whether token matches the expected per-host agent token.
+func (m *Manager) VerifyAgentToken(hostID, token string) bool {
+	if strings.TrimSpace(hostID) == "" || strings.TrimSpace(token) == "" {
+		return false
+	}
+	expected := m.AgentTokenForHost(hostID)
+	return hmac.Equal([]byte(expected), []byte(strings.TrimSpace(token)))
+}
+
+// RecordAgentPush ingests a live metrics push from vpscoop-agent and stops any fallback SSH worker for that host.
+func (m *Manager) RecordAgentPush(p AgentPushPayload) {
+	hostName := p.HostID
+	if ds := m.getStore(); ds != nil {
+		if hosts, err := ds.ListHosts(); err == nil {
+			for _, h := range hosts {
+				if h.ID == p.HostID {
+					hostName = h.Name
+					break
+				}
+			}
+		}
+	}
+
+	// Stop fallback SSH worker if active so agent-enabled hosts consume zero SSH sessions.
+	m.mu.Lock()
+	if cancel, ok := m.workers[p.HostID]; ok {
+		cancel()
+		delete(m.workers, p.HostID)
+	}
+	m.lastAgentPush[p.HostID] = time.Now()
+	m.mu.Unlock()
+
+	sample := HostMetrics{
+		HostID:         p.HostID,
+		HostName:       hostName,
+		Source:         "agent",
+		AgentVersion:   p.AgentVersion,
+		Online:         true,
+		LatencyMs:      0,
+		CPUPercent:     round1(p.CPUPercent),
+		MemUsedBytes:   p.MemUsedBytes,
+		MemTotalBytes:  p.MemTotalBytes,
+		MemPercent:     round1(p.MemPercent),
+		SwapUsedBytes:  p.SwapUsedBytes,
+		SwapTotalBytes: p.SwapTotalBytes,
+		DiskUsedBytes:  p.DiskUsedBytes,
+		DiskTotalBytes: p.DiskTotalBytes,
+		DiskPercent:    round1(p.DiskPercent),
+		NetRxBps:       p.NetRxBps,
+		NetTxBps:       p.NetTxBps,
+		NetRxTotal:     p.NetRxTotal,
+		NetTxTotal:     p.NetTxTotal,
+		Load1:          round1(p.Load1),
+		Load5:          round1(p.Load5),
+		Load15:         round1(p.Load15),
+		UptimeSec:      p.UptimeSec,
+		UpdatedAt:      time.Now().Unix(),
+	}
+	m.recordSample(sample, p.DeltaRx, p.DeltaTx)
 }
 
 // SetDesktopMode switches the manager between server (continuous) and desktop (on-demand) behavior.
@@ -243,6 +380,10 @@ func (m *Manager) SyncHosts() {
 			m.metrics[id].HostName = h.Name
 			m.metrics[id].TrafficQuotaGB = m.alertCfg.HostTrafficQuotasGB[id]
 		}
+		// Skip starting SSH fallback worker if this host is actively reporting via vpscoop-agent.
+		if lastPush, hasAgent := m.lastAgentPush[id]; hasAgent && time.Since(lastPush) <= agentTimeout*3 {
+			continue
+		}
 		if _, running := m.workers[id]; !running {
 			ctx, cancel := context.WithCancel(context.Background())
 			m.workers[id] = cancel
@@ -385,6 +526,7 @@ func (m *Manager) runHostWorker(ctx context.Context, hostID, initialName string)
 
 		streamErr := streamHostOnce(ctx, host, func(sample HostMetrics, dRx, dTx uint64) {
 			backoff = 5 * time.Second
+			sample.Source = "ssh"
 			m.recordSample(sample, dRx, dTx)
 		})
 		<-m.dialSem

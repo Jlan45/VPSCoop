@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   Bell,
+  Cpu,
   FolderOpen,
   Maximize2,
   Minimize2,
@@ -22,6 +23,7 @@ interface MonitorViewProps {
   paused: boolean;
   onTogglePause: () => void;
   onOpenInspect: (host: Host) => void;
+  onOpenAgentInstall: (host: Host) => void;
   onOpenSsh: (host: Host) => void;
   onOpenScp: (host: Host) => void;
   onOpenAlertSettings: () => void;
@@ -103,6 +105,7 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
   paused,
   onTogglePause,
   onOpenInspect,
+  onOpenAgentInstall,
   onOpenSsh,
   onOpenScp,
   onOpenAlertSettings,
@@ -391,6 +394,15 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
                           <h3 className="break-words text-sm font-semibold leading-snug text-zinc-100">
                             {h.name}
                           </h3>
+                          {m?.source === 'agent' ? (
+                            <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                              探针
+                            </span>
+                          ) : m?.source === 'ssh' ? (
+                            <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-400">
+                              SSH
+                            </span>
+                          ) : null}
                           {isWarn && (
                             <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
                               高负载
@@ -496,9 +508,22 @@ export const MonitorView: React.FC<MonitorViewProps> = ({
 
                   {/* Quick Actions */}
                   <div
-                    className="mt-3 grid grid-cols-3 gap-1.5 border-t border-white/[0.06] pt-2.5"
+                    className="mt-3 grid grid-cols-4 gap-1.5 border-t border-white/[0.06] pt-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    <button
+                      type="button"
+                      onClick={() => onOpenAgentInstall(h)}
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[11px] font-medium transition ${
+                        m?.source === 'agent' && online
+                          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
+                          : 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+                      }`}
+                      title="安装或管理轻量探针"
+                    >
+                      <Cpu className="h-3 w-3" />
+                      探针
+                    </button>
                     <button
                       type="button"
                       onClick={() => onOpenInspect(h)}

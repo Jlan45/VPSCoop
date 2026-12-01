@@ -2,6 +2,7 @@ package monitor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -234,11 +235,15 @@ func streamHostOnce(
 	}
 	defer session.Close()
 
+	var stderrBuf bytes.Buffer
+	session.Stderr = &stderrBuf
+	session.Stdin = strings.NewReader(streamProbeScript + "\n")
+
 	stdout, err := session.StdoutPipe()
 	if err != nil {
 		return fmt.Errorf("stdout pipe: %w", err)
 	}
-	if err := session.Start("sh -c '" + streamProbeScript + "'"); err != nil {
+	if err := session.Start("sh -s"); err != nil {
 		return fmt.Errorf("start probe: %w", err)
 	}
 
@@ -289,6 +294,10 @@ func streamHostOnce(
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	_ = session.Wait()
+	if msg := strings.TrimSpace(stderrBuf.String()); msg != "" {
+		return fmt.Errorf("probe error: %s", msg)
 	}
 	return fmt.Errorf("monitor stream ended")
 }
