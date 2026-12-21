@@ -540,7 +540,7 @@ export const api = {
     request<{ events: AlertEvent[] }>('/api/monitor/alerts/events').then((r) => r.events || []),
 
   getMonitorAgentInfo: (hostId: string, serverUrl?: string) =>
-    request<{ hostId: string; token: string; serverUrl: string; oneLiner: string; repo: string }>(
+    request<{ hostId: string; token: string; serverUrl: string; oneLiner: string; windowsOneLiner?: string; repo: string }>(
       `/api/monitor/hosts/${encodeURIComponent(hostId)}/agent/info${serverUrl ? `?serverUrl=${encodeURIComponent(serverUrl)}` : ''}`
     ),
 

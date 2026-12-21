@@ -41,8 +41,10 @@ jobs:
       - name: Vet and test Go server & desktop
         run: |
           CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./cmd/vpscoop-agent
           CGO_ENABLED=0 go build -o vpscoop .
           CGO_ENABLED=0 go build -o vpscoop-agent ./cmd/vpscoop-agent
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o vpscoop-agent.exe ./cmd/vpscoop-agent
           go vet -tags desktop,production,webkit2_41 ./...
           go build -tags desktop,production,webkit2_41 -o vpscoop-desktop .
           go test ./...
@@ -226,6 +228,8 @@ jobs:
           for arch in amd64 arm64; do
             echo "Building vpscoop-agent linux/${arch} (${GITHUB_REF_NAME})..."
             GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -ldflags="-s -w -X main.Version=${GITHUB_REF_NAME}" -o "dist/vpscoop-agent-linux-${arch}" ./cmd/vpscoop-agent
+            echo "Building vpscoop-agent windows/${arch} (${GITHUB_REF_NAME})..."
+            GOOS=windows GOARCH=$arch CGO_ENABLED=0 go build -ldflags="-s -w -X main.Version=${GITHUB_REF_NAME}" -o "dist/vpscoop-agent-windows-${arch}.exe" ./cmd/vpscoop-agent
           done
 
       - name: Download desktop artifacts

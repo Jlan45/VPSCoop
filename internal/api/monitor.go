@@ -424,13 +424,21 @@ func (s *Server) handleGetAgentInfo(w http.ResponseWriter, r *http.Request) {
 		`curl -fsSL "https://github.com/%s/releases/latest/download/vpscoop-agent-linux-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" -o /usr/local/bin/vpscoop-agent && chmod +x /usr/local/bin/vpscoop-agent && /usr/local/bin/vpscoop-agent --server %q --host-id %q --token %q`,
 		repo, serverURL, id, token,
 	)
+	psQuote := func(v string) string {
+		return "'" + strings.ReplaceAll(v, "'", "''") + "'"
+	}
+	windowsOneLiner := fmt.Sprintf(
+		`$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {'arm64'} else {'amd64'}; $dir = Join-Path $env:LOCALAPPDATA 'VPSCoop'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $exe = Join-Path $dir 'vpscoop-agent.exe'; Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/%s/releases/latest/download/vpscoop-agent-windows-$arch.exe" -OutFile $exe; & $exe --server %s --host-id %s --token %s`,
+		repo, psQuote(serverURL), psQuote(id), psQuote(token),
+	)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"hostId":    id,
-		"token":     token,
-		"serverUrl": serverURL,
-		"oneLiner":  oneLiner,
-		"repo":      repo,
+		"hostId":          id,
+		"token":           token,
+		"serverUrl":       serverURL,
+		"oneLiner":        oneLiner,
+		"windowsOneLiner": windowsOneLiner,
+		"repo":            repo,
 	})
 }
 
