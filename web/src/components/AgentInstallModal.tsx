@@ -12,6 +12,8 @@ interface AgentInstallModalProps {
 export const AgentInstallModal: React.FC<AgentInstallModalProps> = ({ host, metrics, onClose }) => {
   const [serverUrl, setServerUrl] = useState('');
   const [oneLiner, setOneLiner] = useState('');
+  const [windowsOneLiner, setWindowsOneLiner] = useState('');
+  const [osTab, setOsTab] = useState<'linux' | 'windows'>('linux');
   const [token, setToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [installing, setInstalling] = useState(false);
@@ -31,6 +33,7 @@ export const AgentInstallModal: React.FC<AgentInstallModalProps> = ({ host, metr
       .then((res) => {
         setServerUrl(saved || res.serverUrl || window.location.origin);
         setOneLiner(res.oneLiner);
+        setWindowsOneLiner(res.windowsOneLiner || '');
         setToken(res.token);
       })
       .catch((e: any) => setError(e?.message || '获取探针配置失败'))
@@ -49,6 +52,7 @@ export const AgentInstallModal: React.FC<AgentInstallModalProps> = ({ host, metr
     try {
       const res = await api.getMonitorAgentInfo(host.id, urlVal.trim());
       setOneLiner(res.oneLiner);
+      setWindowsOneLiner(res.windowsOneLiner || '');
     } catch {
       // ignore
     }
@@ -89,8 +93,10 @@ export const AgentInstallModal: React.FC<AgentInstallModalProps> = ({ host, metr
     }
   };
 
+  const activeOneLiner = osTab === 'windows' && windowsOneLiner ? windowsOneLiner : oneLiner;
+
   const handleCopy = () => {
-    navigator.clipboard.writeText(oneLiner);
+    navigator.clipboard.writeText(activeOneLiner);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1600);
   };
@@ -168,19 +174,43 @@ export const AgentInstallModal: React.FC<AgentInstallModalProps> = ({ host, metr
               </div>
 
               <div className="space-y-1.5 border-t border-white/[0.08] pt-3">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-zinc-400">手动安装命令（适合 NAT / 无 SSH 凭证主机）</span>
-                  <button
-                    type="button"
-                    onClick={handleCopy}
-                    className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/[0.08]"
-                  >
-                    {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                    {copied ? '已复制' : '复制'}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {windowsOneLiner && (
+                      <div className="flex items-center rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setOsTab('linux')}
+                          className={`rounded px-2 py-0.5 transition ${
+                            osTab === 'linux' ? 'bg-white/[0.08] text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Linux
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOsTab('windows')}
+                          className={`rounded px-2 py-0.5 transition ${
+                            osTab === 'windows' ? 'bg-white/[0.08] text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Windows
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCopy}
+                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 hover:bg-white/[0.08]"
+                    >
+                      {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      {copied ? '已复制' : '复制'}
+                    </button>
+                  </div>
                 </div>
                 <pre className="max-h-28 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-white/[0.08] bg-[#08080b] p-3 font-mono text-[10.5px] text-zinc-300">
-                  {oneLiner}
+                  {activeOneLiner}
                 </pre>
                 <div className="text-[10.5px] text-zinc-500">
                   Host ID: <span className="font-mono text-zinc-400">{host.id}</span> · Token:{' '}
