@@ -206,7 +206,7 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
     >
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0e0e11] px-4 py-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        <div className={`flex min-w-0 flex-1 items-center gap-1.5 ${compact ? 'basis-full' : ''}`}>
           <button
             type="button"
             onClick={() => loadDir('~')}
@@ -249,7 +249,7 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
           </form>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative hidden sm:block">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
             <input
@@ -283,7 +283,7 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
             className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:opacity-50"
           >
             <Upload className="h-3.5 w-3.5" />
-            {uploading ? uploadStatus || 'SCP 上传中...' : 'SCP 上传（支持拖拽）'}
+            {uploading ? uploadStatus || 'SCP 上传中...' : compact ? '上传' : 'SCP 上传（支持拖拽）'}
           </button>
 
           {!compact && onOpenSsh && (
@@ -336,14 +336,14 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
 
       {/* File Table */}
       <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-        <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#101014]">
+        <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#101014]">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-white/[0.08] bg-white/[0.02] text-[11px] uppercase tracking-wider text-zinc-500">
               <tr>
                 <th className="px-4 py-2.5 font-medium">名称</th>
-                <th className="hidden px-3 py-2.5 font-medium sm:table-cell">权限</th>
+                <th className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-medium sm:table-cell'}>权限</th>
                 <th className="px-3 py-2.5 text-right font-medium">大小</th>
-                <th className="hidden px-3 py-2.5 font-medium md:table-cell">修改时间</th>
+                <th className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-medium md:table-cell'}>修改时间</th>
                 <th className="px-4 py-2.5 text-right font-medium">操作</th>
               </tr>
             </thead>
@@ -374,7 +374,7 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
                           className="flex items-center gap-2.5 font-medium text-zinc-100 hover:text-sky-400"
                         >
                           <Folder className="h-4 w-4 shrink-0 text-amber-400" />
-                          <span className="truncate">{entry.name}</span>
+                          <span className={compact ? 'max-w-32 truncate' : 'truncate'} title={entry.name}>{entry.name}</span>
                         </button>
                       ) : (
                         <div className="flex items-center gap-2.5 text-zinc-300">
@@ -383,17 +383,17 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
                           ) : (
                             <FileText className="h-4 w-4 shrink-0 text-zinc-500" />
                           )}
-                          <span className="truncate">{entry.name}</span>
+                          <span className={compact ? 'max-w-32 truncate' : 'truncate'} title={entry.name}>{entry.name}</span>
                         </div>
                       )}
                     </td>
-                    <td className="hidden px-3 py-2.5 font-mono text-[11px] text-zinc-500 sm:table-cell">
+                    <td className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-mono text-[11px] text-zinc-500 sm:table-cell'}>
                       {entry.mode}
                     </td>
                     <td className="px-3 py-2.5 text-right font-mono text-zinc-400">
                       {entry.isDir ? '—' : formatBytes(entry.size)}
                     </td>
-                    <td className="hidden px-3 py-2.5 font-mono text-[11px] text-zinc-500 md:table-cell">
+                    <td className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-mono text-[11px] text-zinc-500 md:table-cell'}>
                       {entry.modTime}
                     </td>
                     <td className="px-4 py-2.5 text-right">

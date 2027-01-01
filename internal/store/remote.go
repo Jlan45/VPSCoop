@@ -175,6 +175,8 @@ func (r *RemoteStore) GetHostWithEndpoint(id, endpointID string) (HostWithSecret
 	}
 	var out HostWithSecrets
 	err := r.doJSON(http.MethodGet, "/api/hosts/"+url.PathEscape(id)+"/secrets"+q, nil, &out)
+	// Older servers do not send "pinned".
+	out.Pinned = endpointID != ""
 	return out, err
 }
 

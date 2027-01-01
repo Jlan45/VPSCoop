@@ -116,7 +116,10 @@ func (s *Server) issueSessionCookie(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	sec := s.sessionSecret
 	s.mu.RUnlock()
+	writeSessionCookie(w, r, sec)
+}
 
+func writeSessionCookie(w http.ResponseWriter, r *http.Request, sec []byte) {
 	exp := time.Now().Add(7 * 24 * time.Hour).Unix()
 	expStr := strconv.FormatInt(exp, 10)
 	mac := hmac.New(sha256.New, sec)
@@ -205,6 +208,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/hosts/{id}/key-inject", s.requireInit(s.handleInjectHostKey))
 
 	mux.HandleFunc("GET /api/ws/ssh/{id}", s.requireInit(s.handleSSHTerminal))
+	mux.HandleFunc("POST /api/hosts/{id}/tmux", s.requireInit(s.handleTmux))
 	mux.HandleFunc("DELETE /api/ssh/sessions/{sessionId}", s.requireInit(s.handleCloseSSHSession))
 
 	mux.HandleFunc("GET /api/scp/{id}/list", s.requireInit(s.handleSCPList))
@@ -364,14 +368,18 @@ func (s *Server) handleTestHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	start := time.Now()
-	client, err := sshclient.Dial(host)
+	probes, client, err := sshclient.ProbeRoutes(host)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	defer client.Close()
-	latency := time.Since(start).Milliseconds()
+	latency := int64(-1)
+	for _, p := range probes {
+		if p.OK && (latency < 0 || p.LatencyMs < latency) {
+			latency = p.LatencyMs
+		}
+	}
 	s.store.TouchLastConnected(id)
 
 	finalSpecs := host.Specs
@@ -387,19 +395,74 @@ func (s *Server) handleTestHost(w http.ResponseWriter, r *http.Request) {
 		"ok":        true,
 		"latencyMs": latency,
 		"specs":     finalSpecs,
+		"routes":    probes,
 	})
+}
+
+func terminalHost(st store.DataStore, id, endpoint string) (store.HostWithSecrets, error) {
+	if st == nil {
+		return store.HostWithSecrets{}, store.ErrNotFound
+	}
+	host, err := st.GetHostWithEndpoint(id, endpoint)
+	if err != nil || endpoint == "" || endpoint == store.PrimaryEndpointID {
+		return host, err
+	}
+	// A stale endpoint must never silently fall back to the primary address.
+	for _, ep := range host.Endpoints {
+		if ep.ID == endpoint && ep.Host == host.Host.Host && ep.Port == host.Port {
+			return host, nil
+		}
+	}
+	return store.HostWithSecrets{}, store.ErrNotFound
+}
+
+func (s *Server) handleTmux(w http.ResponseWriter, r *http.Request) {
+	var req sshclient.TmuxRequest
+	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") ||
+		json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
+		writeError(w, http.StatusBadRequest, "无效的 tmux 请求")
+		return
+	}
+	s.mu.RLock()
+	st := s.store
+	s.mu.RUnlock()
+	endpoint := r.URL.Query().Get("endpointId")
+	host, err := terminalHost(st, r.PathValue("id"), endpoint)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	result, err := sshclient.ManageTmux(host, endpoint, req)
+	if errors.Is(err, sshclient.ErrInvalidTmux) {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleSSHTerminal(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	endpointID := r.URL.Query().Get("endpointId")
-	sessionID := r.URL.Query().Get("sessionId")
-	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
-	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
-
-	host, err := s.store.GetHostWithEndpoint(id, endpointID)
+	q := r.URL.Query()
+	opts := sshclient.TerminalOptions{
+		EndpointID: q.Get("endpointId"),
+		TmuxID:     q.Get("tmuxId"),
+		ReadOnly:   q.Get("readOnly") == "1",
+		ProtocolV2: q.Get("protocol") == "2",
+		Authorized: func() bool { return s.isAuthenticated(r) },
+	}
+	cols, _ := strconv.Atoi(q.Get("cols"))
+	rows, _ := strconv.Atoi(q.Get("rows"))
+	s.mu.RLock()
+	st := s.store
+	s.mu.RUnlock()
+	host, err := terminalHost(st, id, opts.EndpointID)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "host not found")
+		writeError(w, http.StatusNotFound, "host or endpoint not found")
 		return
 	}
 	if err != nil {
@@ -411,8 +474,8 @@ func (s *Server) handleSSHTerminal(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.sshMgr.ServeWS(conn, sessionID, host, cols, rows, func() {
-		s.store.TouchLastConnected(id)
+	s.sshMgr.ServeWS(conn, q.Get("sessionId"), host, cols, rows, opts, func() {
+		st.TouchLastConnected(id)
 	})
 }
 
@@ -424,9 +487,12 @@ func (s *Server) handleCloseSSHSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) dialForSCP(w http.ResponseWriter, r *http.Request, id string) (store.HostWithSecrets, func(), bool) {
 	endpointID := r.URL.Query().Get("endpointId")
-	host, err := s.store.GetHostWithEndpoint(id, endpointID)
+	s.mu.RLock()
+	st := s.store
+	s.mu.RUnlock()
+	host, err := terminalHost(st, id, endpointID)
 	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "host not found")
+		writeError(w, http.StatusNotFound, "host or endpoint not found")
 		return host, nil, false
 	}
 	if err != nil {
@@ -1573,7 +1639,8 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store = st
 	s.SyncMonitor()
-	s.issueSessionCookie(w, r)
+	// Setup already holds s.mu exclusively. Avoid acquiring it again.
+	writeSessionCookie(w, r, s.sessionSecret)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "initialized": true, "unlocked": true, "authenticated": true})
 }
 
@@ -1629,7 +1696,6 @@ func (s *Server) handleAuthLock(w http.ResponseWriter, r *http.Request) {
 	if s.monitorMgr != nil {
 		s.monitorMgr.StopAll()
 	}
-	s.sshMgr.CloseAll()
 	s.mu.Lock()
 	if s.store != nil {
 		_ = s.store.Close()
@@ -1640,6 +1706,8 @@ func (s *Server) handleAuthLock(w http.ResponseWriter, r *http.Request) {
 	_, _ = rand.Read(sec)
 	s.sessionSecret = sec
 	s.mu.Unlock()
+	// Invalidate authorization before draining open and pending SSH connections.
+	s.sshMgr.CloseAll()
 
 	s.clearSessionCookie(w)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true, "unlocked": false, "authenticated": false})

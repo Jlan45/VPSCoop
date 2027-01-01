@@ -16,6 +16,22 @@ export interface HostEndpoint {
   port: number;
 }
 
+export type TerminalMode = 'auto' | 'tmux' | 'shell';
+
+export interface TmuxSession {
+  id: string;
+  label: string;
+  created: number;
+  attached: number;
+  windows: number;
+}
+
+export type TmuxRequest =
+  | { action: 'list' }
+  | { action: 'cwd' | 'preview' | 'split-horizontal' | 'split-vertical' | 'next-pane'; id: string }
+  | { action: 'rename'; id: string; label: string }
+  | { action: 'kill'; id: string; confirm: true };
+
 export interface Host {
   id: string;
   name: string;
@@ -26,6 +42,7 @@ export interface Host {
   port: number;
   endpoints: HostEndpoint[];
   username: string;
+  terminalMode?: TerminalMode;
   authType: AuthType;
   keyId: string;
   hasPassword: boolean;
@@ -52,6 +69,7 @@ export interface HostInput {
   port: number;
   endpoints?: HostEndpoint[];
   username: string;
+  terminalMode?: TerminalMode;
   authType: AuthType;
   keyId?: string;
   password?: string;
@@ -82,6 +100,8 @@ export interface FileEntry {
 export interface WorkspaceTab {
   id: string;
   kind: 'ssh' | 'scp';
+  tmuxId?: string;
+  readOnly?: boolean;
   hostId: string;
   endpointId?: string;
   endpointLabel?: string;
@@ -262,4 +282,12 @@ export interface AlertEvent {
   severity: string;
   message: string;
   createdAt: number;
+}
+
+export interface RouteProbe {
+  label: string;
+  addr: string;
+  ok: boolean;
+  latencyMs: number;
+  error?: string;
 }

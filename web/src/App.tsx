@@ -31,13 +31,15 @@ import {
   Menu,
   ArrowUpCircle,
   Radar,
+  PanelsTopLeft,
 } from 'lucide-react';
 import { api } from './api';
-import type { Currency, Host, HostEndpoint, HostInput, HostMetrics, MonitorCapabilities, SSHKey, WorkspaceTab } from './types';
+import type { Currency, Host, HostEndpoint, HostInput, HostMetrics, MonitorCapabilities, SSHKey, TmuxSession, WorkspaceTab } from './types';
 import { CURRENCY_SYMBOLS, formatCost, getExpiryInfo, toMonthlyEquivalent } from './utils/format';
 import { SetupScreen } from './components/SetupScreen';
 
 const HostModal = lazy(() => import('./components/HostModal').then((m) => ({ default: m.HostModal })));
+const TmuxManager = lazy(() => import('./components/TmuxManager').then((m) => ({ default: m.TmuxManager })));
 const TerminalView = lazy(() => import('./components/TerminalView').then((m) => ({ default: m.TerminalView })));
 const ScpFileManager = lazy(() => import('./components/ScpFileManager').then((m) => ({ default: m.ScpFileManager })));
 const BillingView = lazy(() => import('./components/BillingView').then((m) => ({ default: m.BillingView })));
@@ -82,6 +84,10 @@ export default function App() {
   const [section, setSection] = useState<MainSection>('hosts');
   const [tabs, setTabs] = useState<WorkspaceTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>('main');
+  const [sessionTarget, setSessionTarget] = useState<{ hostId: string; endpointId?: string }>();
+  const [closingTab, setClosingTab] = useState<WorkspaceTab>();
+  const [ending, setEnding] = useState(false);
+  const [closeError, setCloseError] = useState('');
   const tabsLoadedRef = useRef(false);
 
   const [search, setSearch] = useState('');
@@ -235,10 +241,18 @@ export default function App() {
 
   useEffect(() => {
     if (!tabsLoadedRef.current) return;
-    const timer = window.setTimeout(() => {
-      api.saveWorkspaceTabs(tabs, activeTabId).catch(() => {});
-    }, 200);
-    return () => window.clearTimeout(timer);
+    let pending = true;
+    const save = (event?: PageTransitionEvent) => {
+      if (!pending) return;
+      pending = false;
+      api.saveWorkspaceTabs(tabs, activeTabId, !!event).catch(() => {});
+    };
+    const timer = window.setTimeout(save, 200);
+    window.addEventListener('pagehide', save);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', save);
+    };
   }, [tabs, activeTabId]);
 
   useEffect(() => {
@@ -363,18 +377,35 @@ export default function App() {
     });
   }, [hosts, search, selectedGroup, onlyExpiring]);
 
-  const openSshTab = (host: Host, endpoint?: HostEndpoint) => {
-    const id = `ssh-${host.id}-${endpoint?.id || 'primary'}-${Date.now()}`;
+  const rememberTmux = useCallback((tabId: string, tmuxId: string) => {
+    setTabs(prev => {
+      if (!prev.some(t => t.id === tabId && t.tmuxId !== tmuxId)) return prev;
+      return prev.map(t => t.id === tabId ? { ...t, tmuxId } : t);
+    });
+  }, []);
+
+  const openSshTab = (host: Host, endpoint?: HostEndpoint, session?: TmuxSession, readOnly = false) => {
+    setSessionTarget(undefined);
+    if (session) {
+      const existing = tabs.find(t => t.tmuxId === session.id && !!t.readOnly === readOnly);
+      if (existing) {
+        setActiveTabId(existing.id);
+        return;
+      }
+    }
+    const id = 'ssh-' + Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
     const epLabel = endpoint ? endpoint.label || endpoint.host : undefined;
     setTabs((prev) => [
       ...prev,
       {
         id,
         kind: 'ssh',
+        tmuxId: session?.id,
+        readOnly,
         hostId: host.id,
         endpointId: endpoint?.id,
         endpointLabel: epLabel,
-        title: epLabel ? `${host.name} (${epLabel})` : host.name,
+        title: session?.label || (epLabel ? `${host.name} (${epLabel})` : host.name),
         subtitle: `${host.username}@${endpoint ? endpoint.host : host.host}`,
       },
     ]);
@@ -406,19 +437,40 @@ export default function App() {
     setActiveTabId(id);
   };
 
-  const closeTab = (tabId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const closing = tabs.find((t) => t.id === tabId);
-    if (closing?.kind === 'ssh') {
-      api.closeSshSession(tabId).catch(() => {});
+  const removeTabs = (matches: (tab: WorkspaceTab) => boolean) => {
+    const remaining = tabs.filter(t => !matches(t));
+    if (tabs.some(t => t.id === activeTabId && matches(t))) {
+      setActiveTabId(remaining.at(-1)?.id || 'main');
     }
-    setTabs((prev) => {
-      const next = prev.filter((t) => t.id !== tabId);
-      if (activeTabId === tabId) {
-        setActiveTabId(next.length > 0 ? next[next.length - 1].id : 'main');
-      }
-      return next;
-    });
+    setTabs(prev => prev.filter(t => !matches(t)));
+  };
+
+  const detachTab = (tabId: string) => removeTabs(t => t.id === tabId);
+  const removeSession = (id: string) => removeTabs(t => t.tmuxId === id);
+
+  const closeTab = (tab: WorkspaceTab, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (tab.tmuxId && !tab.readOnly) {
+      setCloseError('');
+      setClosingTab(tab);
+      return;
+    }
+    if (tab.kind === 'ssh' && !tab.tmuxId) api.closeSshSession(tab.id).catch(() => {});
+    detachTab(tab.id);
+  };
+
+  const endRemoteSession = async () => {
+    if (!closingTab?.tmuxId || !window.confirm('确定结束远程会话？其中所有分屏和运行中的程序都将被关闭，无法恢复。')) return;
+    setEnding(true);
+    try {
+      await api.tmux(closingTab.hostId, closingTab.endpointId, { action: 'kill', id: closingTab.tmuxId, confirm: true });
+      removeSession(closingTab.tmuxId);
+      setClosingTab(undefined);
+    } catch (err) {
+      setCloseError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEnding(false);
+    }
   };
 
   const handleSaveHost = async (input: HostInput, existingId?: string) => {
@@ -431,7 +483,7 @@ export default function App() {
   };
 
   const handleDeleteHost = async (host: Host) => {
-    if (!window.confirm(`确定删除主机 "${host.name}" (${host.host}) 吗？`)) return;
+    if (!window.confirm(`确定删除主机 "${host.name}" (${host.host}) 吗？远程 tmux 会话仍会运行，删除后需通过 SSH 手动管理。`)) return;
     try {
       await api.deleteHost(host.id);
       setTabs((prev) => prev.filter((t) => t.hostId !== host.id));
@@ -447,7 +499,12 @@ export default function App() {
       const res = await api.testHost(host.id);
       setTestResult((prev) => ({
         ...prev,
-        [host.id]: { ok: true, msg: `${res.latencyMs} ms` },
+        [host.id]: {
+          ok: true,
+          msg: res.routes && res.routes.length > 1
+            ? res.routes.map((r) => `${r.label} ${r.ok ? `${r.latencyMs}ms` : '✕'}`).join(' · ')
+            : `${res.latencyMs} ms`,
+        },
       }));
       if (res.specs && !host.specs) {
         setHosts((prev) =>
@@ -711,7 +768,11 @@ export default function App() {
           <button
             type="button"
             onClick={async () => {
+              void api.saveWorkspaceTabs(tabs, activeTabId).catch(() => {});
               await api.authLock();
+              tabsLoadedRef.current = false;
+              setSessionTarget(undefined);
+              setClosingTab(undefined);
               setTabs([]);
               setActiveTabId('main');
               setAuthState({ initialized: true, unlocked: false, authenticated: false });
@@ -719,7 +780,7 @@ export default function App() {
             className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium text-zinc-400 transition hover:bg-white/[0.04] hover:text-amber-300"
           >
             <Lock className="h-4 w-4 text-amber-400" />
-            锁定面板
+            <span title="锁定会断开 SSH，远程 tmux 会话将保留">锁定面板</span>
           </button>
         </div>
 
@@ -831,10 +892,11 @@ export default function App() {
                   ) : (
                     <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
                   )}
-                  <span className="max-w-[180px] truncate font-medium" title={tab.title}>{tab.title}</span>
+                  <span className="max-w-[180px] truncate font-medium" title={tab.title}>{tab.readOnly ? '只读 · ' : ''}{tab.title}</span>
                   <button
                     type="button"
-                    onClick={(e) => closeTab(tab.id, e)}
+                    title="关闭标签"
+                    onClick={(e) => closeTab(tab, e)}
                     className="rounded p-0.5 text-zinc-500 hover:bg-white/[0.1] hover:text-zinc-200"
                   >
                     <X className="h-3 w-3" />
@@ -969,10 +1031,17 @@ export default function App() {
                       <div className="text-[11px] text-zinc-500">纳管主机</div>
                       <div className="mt-1 font-mono text-lg font-semibold text-zinc-100">{hosts.length}</div>
                     </div>
-                    <div className="rounded-xl border border-white/[0.08] bg-[#111114] px-4 py-3">
-                      <div className="text-[11px] text-zinc-500">活跃标签会话</div>
-                      <div className="mt-1 font-mono text-lg font-semibold text-emerald-400">{tabs.length}</div>
-                    </div>
+                    <button
+                      disabled={!hosts.length}
+                      onClick={() => setSessionTarget({ hostId: hosts.length === 1 ? hosts[0].id : '' })}
+                      className="rounded-xl border border-white/[0.08] bg-[#111114] px-4 py-3 text-left transition hover:border-emerald-500/30"
+                    >
+                      <div className="text-[11px] text-zinc-500">工作区标签</div>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-emerald-400">
+                        <span className="font-mono text-lg font-semibold">{tabs.length}</span>
+                        <span className="inline-flex items-center gap-1 text-xs"><PanelsTopLeft size={14} />远程会话</span>
+                      </div>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setOnlyExpiring((v) => !v)}
@@ -1303,14 +1372,14 @@ export default function App() {
 
                               {h.endpoints && h.endpoints.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="text-[10px] text-zinc-500">备用入口:</span>
-                                  {h.endpoints.map((ep) => (
+                                  <span className="text-[10px] text-zinc-500" title="SSH 默认在主地址与备用入口间自动竞速选路；点击下方入口可锁定单一通道">锁定通道:</span>
+                                  {[{ id: 'primary', label: '主地址', host: h.host, port: h.port }, ...h.endpoints].map((ep) => (
                                     <button
                                       key={ep.id}
                                       type="button"
                                       onClick={() => openSshTab(h, ep)}
                                       className="inline-flex items-center gap-1 rounded-md border border-emerald-500/20 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300 transition hover:bg-emerald-500/20"
-                                      title={`使用 ${ep.host}:${ep.port} 连接 SSH`}
+                                      title={`仅使用 ${ep.host}:${ep.port} 连接 SSH（不自动切换）`}
                                     >
                                       <span>{ep.label || ep.host}</span>
                                       <span className="text-emerald-400/70">:{ep.port}</span>
@@ -1460,7 +1529,11 @@ export default function App() {
                       endpointLabel={tab.endpointLabel}
                       active={isActive}
                       themeMode={theme}
-                      onOpenScp={(h) => openScpTab(h)}
+                      tmuxId={tab.tmuxId}
+                      readOnly={tab.readOnly}
+                      onTmuxReady={rememberTmux}
+                      onSessions={() => setSessionTarget({ hostId: host.id, endpointId: tab.endpointId })}
+                      onDetach={() => detachTab(tab.id)}
                     />
                   ) : (
                     <ScpFileManager
@@ -1476,7 +1549,37 @@ export default function App() {
         </main>
       </div>
 
+      {closingTab && (
+        <dialog
+          ref={el => { if (el && !el.open) el.showModal(); }}
+          aria-label="关闭终端标签"
+          onCancel={e => { if (ending) e.preventDefault(); else setClosingTab(undefined); }}
+          className="m-auto w-full max-w-md rounded-2xl bg-transparent text-zinc-100 shadow-xl backdrop:bg-black/60 backdrop:backdrop-blur-sm"
+        >
+          <section className="rounded-2xl border border-white/[0.08] bg-[#111114] p-5">
+            <h2 className="break-words text-sm font-semibold">关闭「{closingTab.title}」</h2>
+            <p className="mt-2 text-xs leading-5 text-zinc-400">转入后台后，程序仍在远端运行。可从主机库的「远程会话」恢复。</p>
+            {closeError && <p role="alert" className="mt-3 break-words text-xs text-red-400">{closeError}</p>}
+            <div className="mt-5 flex items-center gap-3 text-xs">
+              <button disabled={ending} onClick={() => setClosingTab(undefined)} className="mr-auto text-zinc-400">取消</button>
+              <button disabled={ending} onClick={endRemoteSession} className="rounded-lg px-3 py-2 text-red-400 hover:bg-red-500/10">{ending ? '正在结束…' : '结束会话'}</button>
+              <button disabled={ending} onClick={() => { detachTab(closingTab.id); setClosingTab(undefined); }} className="rounded-lg bg-emerald-500 px-3 py-2 font-semibold text-zinc-950 hover:bg-emerald-400">转入后台</button>
+            </div>
+          </section>
+        </dialog>
+      )}
       <Suspense fallback={null}>
+        {sessionTarget && (
+          <TmuxManager
+            hosts={hosts}
+            initialHostId={sessionTarget.hostId}
+            initialEndpointId={sessionTarget.endpointId}
+            onClose={() => setSessionTarget(undefined)}
+            onOpen={openSshTab}
+            onKilled={removeSession}
+            onRenamed={(id, title) => setTabs(prev => prev.map(t => t.tmuxId === id ? { ...t, title } : t))}
+          />
+        )}
         <HostModal
           open={modalOpen}
           host={editingHost}

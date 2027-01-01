@@ -12,6 +12,10 @@ import type {
   NetworkReport,
   SSHKey,
   TailscaleStatus,
+  RouteProbe,
+  TmuxRequest,
+  TmuxSession,
+  WorkspaceTab,
 } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
@@ -108,7 +112,7 @@ export const api = {
     request<{ ok: boolean }>(`/api/hosts/${id}`, { method: 'DELETE' }),
 
   testHost: (id: string, endpointId?: string) =>
-    request<{ ok: boolean; latencyMs: number; specs?: string }>(
+    request<{ ok: boolean; latencyMs: number; specs?: string; routes?: RouteProbe[] }>(
       `/api/hosts/${id}/test${endpointId ? `?endpointId=${encodeURIComponent(endpointId)}` : ''}`,
       { method: 'POST' }
     ),
@@ -437,14 +441,25 @@ export const api = {
     }),
 
   getWorkspaceTabs: () =>
-    request<{ tabs: any[]; activeTabId: string }>('/api/workspace/tabs'),
+    request<{ tabs: WorkspaceTab[]; activeTabId: string }>('/api/workspace/tabs'),
 
-  saveWorkspaceTabs: (tabs: any[], activeTabId: string) =>
+  saveWorkspaceTabs: (tabs: WorkspaceTab[], activeTabId: string, keepalive = false) =>
     request<{ ok: boolean }>('/api/workspace/tabs', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tabs, activeTabId }),
+      keepalive,
     }),
+
+  tmux: (hostId: string, endpointId: string | undefined, body: TmuxRequest) =>
+    request<{ sessions: TmuxSession[]; cwd?: string; preview?: string }>(
+      `/api/hosts/${encodeURIComponent(hostId)}/tmux${endpointId ? '?endpointId=' + encodeURIComponent(endpointId) : ''}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    ),
 
   closeSshSession: (sessionId: string) =>
     request<{ ok: boolean }>(`/api/ssh/sessions/${encodeURIComponent(sessionId)}`, {

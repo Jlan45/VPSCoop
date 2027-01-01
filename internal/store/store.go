@@ -17,6 +17,9 @@ import (
 
 var ErrNotFound = errors.New("host not found")
 
+// PrimaryEndpointID pins a connection to the host's primary address; an empty endpoint ID races all routes.
+const PrimaryEndpointID = "primary"
+
 // HostEndpoint represents an alternative IP/domain/port login endpoint for a VPS host.
 type HostEndpoint struct {
 	ID    string `json:"id"`
@@ -36,6 +39,7 @@ type Host struct {
 	Port            int            `json:"port"`
 	Endpoints       []HostEndpoint `json:"endpoints"`
 	Username        string   `json:"username"`
+	TerminalMode    string   `json:"terminalMode"`
 	AuthType        string   `json:"authType"` // "password" | "key"
 	KeyID           string   `json:"keyId"`
 	HasPassword     bool     `json:"hasPassword"`
@@ -63,6 +67,7 @@ type HostInput struct {
 	Port         int            `json:"port"`
 	Endpoints    []HostEndpoint `json:"endpoints"`
 	Username     string         `json:"username"`
+	TerminalMode string   `json:"terminalMode"`
 	AuthType     string   `json:"authType"`
 	KeyID        string   `json:"keyId"`
 	Password     string   `json:"password"`
@@ -84,6 +89,8 @@ type HostWithSecrets struct {
 	Password   string `json:"password,omitempty"`
 	PrivateKey string `json:"privateKey,omitempty"`
 	Passphrase string `json:"passphrase,omitempty"`
+	// Pinned disables multi-route racing: Host/Port is the only address to try.
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 // Store manages persistence of VPS hosts in SQLite.
@@ -130,6 +137,7 @@ CREATE TABLE IF NOT EXISTS hosts (
 	port INTEGER NOT NULL DEFAULT 22,
 	username TEXT NOT NULL DEFAULT 'root',
 	auth_type TEXT NOT NULL DEFAULT 'password',
+	terminal_mode TEXT NOT NULL DEFAULT 'auto',
 	key_id TEXT NOT NULL DEFAULT '',
 	password_enc TEXT NOT NULL DEFAULT '',
 	private_key_enc TEXT NOT NULL DEFAULT '',
@@ -189,6 +197,9 @@ CREATE TABLE IF NOT EXISTS meta (
 	// Ensure columns exist on pre-existing databases
 	_, _ = s.db.Exec(`ALTER TABLE hosts ADD COLUMN key_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = s.db.Exec(`ALTER TABLE hosts ADD COLUMN endpoints_json TEXT NOT NULL DEFAULT '[]'`)
+	if _, err := s.db.Exec(`ALTER TABLE hosts ADD COLUMN terminal_mode TEXT NOT NULL DEFAULT 'auto'`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
 	return nil
 }
 
@@ -204,6 +215,9 @@ func normalizeInput(in *HostInput) {
 	}
 	if in.Username == "" {
 		in.Username = "root"
+	}
+	if in.TerminalMode != "shell" && in.TerminalMode != "tmux" {
+		in.TerminalMode = "auto"
 	}
 	if in.AuthType != "key" {
 		in.AuthType = "password"
@@ -238,7 +252,7 @@ func normalizeInput(in *HostInput) {
 // ListHosts returns all hosts ordered by name without exposing secret values.
 func (s *Store) ListHosts() ([]Host, error) {
 	rows, err := s.db.Query(`
-		SELECT id, name, group_name, provider, region, host, port, endpoints_json, username, auth_type, key_id,
+		SELECT id, name, group_name, provider, region, host, port, endpoints_json, username, terminal_mode, auth_type, key_id,
 		       password_enc, private_key_enc, cost, currency, billing_cycle,
 		       expires_at, purchased_at, specs, tags_json, notes, last_connected_at,
 		       created_at, updated_at
@@ -255,7 +269,7 @@ func (s *Store) ListHosts() ([]Host, error) {
 		var pwdEnc, keyEnc, tagsJSON, endpointsJSON string
 		if err := rows.Scan(
 			&h.ID, &h.Name, &h.GroupName, &h.Provider, &h.Region, &h.Host, &h.Port, &endpointsJSON,
-			&h.Username, &h.AuthType, &h.KeyID, &pwdEnc, &keyEnc, &h.Cost, &h.Currency,
+			&h.Username, &h.TerminalMode, &h.AuthType, &h.KeyID, &pwdEnc, &keyEnc, &h.Cost, &h.Currency,
 			&h.BillingCycle, &h.ExpiresAt, &h.PurchasedAt, &h.Specs, &tagsJSON,
 			&h.Notes, &h.LastConnectedAt, &h.CreatedAt, &h.UpdatedAt,
 		); err != nil {
@@ -279,13 +293,13 @@ func (s *Store) GetHostWithSecrets(id string) (HostWithSecrets, error) {
 	var res HostWithSecrets
 	var pwdEnc, keyEnc, passEnc, tagsJSON, endpointsJSON string
 	err := s.db.QueryRow(`
-		SELECT id, name, group_name, provider, region, host, port, endpoints_json, username, auth_type, key_id,
+		SELECT id, name, group_name, provider, region, host, port, endpoints_json, username, terminal_mode, auth_type, key_id,
 		       password_enc, private_key_enc, passphrase_enc, cost, currency, billing_cycle,
 		       expires_at, purchased_at, specs, tags_json, notes, last_connected_at,
 		       created_at, updated_at
 		FROM hosts WHERE id = ?`, id).Scan(
 		&res.ID, &res.Name, &res.GroupName, &res.Provider, &res.Region, &res.Host.Host, &res.Port, &endpointsJSON,
-		&res.Username, &res.AuthType, &res.KeyID, &pwdEnc, &keyEnc, &passEnc, &res.Cost, &res.Currency,
+		&res.Username, &res.TerminalMode, &res.AuthType, &res.KeyID, &pwdEnc, &keyEnc, &passEnc, &res.Cost, &res.Currency,
 		&res.BillingCycle, &res.ExpiresAt, &res.PurchasedAt, &res.Specs, &tagsJSON,
 		&res.Notes, &res.LastConnectedAt, &res.CreatedAt, &res.UpdatedAt,
 	)
@@ -327,10 +341,15 @@ func (s *Store) GetHostWithEndpoint(id, endpointID string) (HostWithSecrets, err
 	if err != nil || endpointID == "" {
 		return res, err
 	}
+	if endpointID == PrimaryEndpointID {
+		res.Pinned = true
+		return res, nil
+	}
 	for _, ep := range res.Endpoints {
 		if ep.ID == endpointID {
 			res.Host.Host = ep.Host
 			res.Port = ep.Port
+			res.Pinned = true
 			break
 		}
 	}
@@ -360,13 +379,13 @@ func (s *Store) CreateHost(in HostInput) (Host, error) {
 
 	_, err = s.db.Exec(`
 		INSERT INTO hosts (
-			id, name, group_name, provider, region, host, port, endpoints_json, username, auth_type, key_id,
+			id, name, group_name, provider, region, host, port, endpoints_json, username, terminal_mode, auth_type, key_id,
 			password_enc, private_key_enc, passphrase_enc, cost, currency, billing_cycle,
 			expires_at, purchased_at, specs, tags_json, notes, last_connected_at,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
 		id, in.Name, in.GroupName, in.Provider, in.Region, in.Host, in.Port, string(endpointsBytes),
-		in.Username, in.AuthType, in.KeyID, pwdEnc, keyEnc, passEnc, in.Cost, in.Currency,
+		in.Username, in.TerminalMode, in.AuthType, in.KeyID, pwdEnc, keyEnc, passEnc, in.Cost, in.Currency,
 		in.BillingCycle, in.ExpiresAt, in.PurchasedAt, in.Specs, string(tagsBytes),
 		in.Notes, now, now,
 	)
@@ -382,6 +401,9 @@ func (s *Store) UpdateHost(id string, in HostInput) (Host, error) {
 	existing, err := s.GetHostWithSecrets(id)
 	if err != nil {
 		return Host{}, err
+	}
+	if in.TerminalMode == "" {
+		in.TerminalMode = existing.TerminalMode
 	}
 	normalizeInput(&in)
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -422,13 +444,13 @@ func (s *Store) UpdateHost(id string, in HostInput) (Host, error) {
 	_, err = s.db.Exec(`
 		UPDATE hosts SET
 			name = ?, group_name = ?, provider = ?, region = ?, host = ?, port = ?, endpoints_json = ?,
-			username = ?, auth_type = ?, key_id = ?, password_enc = ?, private_key_enc = ?,
+			username = ?, terminal_mode = ?, auth_type = ?, key_id = ?, password_enc = ?, private_key_enc = ?,
 			passphrase_enc = ?, cost = ?, currency = ?, billing_cycle = ?,
 			expires_at = ?, purchased_at = ?, specs = ?, tags_json = ?, notes = ?,
 			updated_at = ?
 		WHERE id = ?`,
 		in.Name, in.GroupName, in.Provider, in.Region, in.Host, in.Port, string(endpointsBytes),
-		in.Username, in.AuthType, in.KeyID, pwdEnc, keyEnc, passEnc, in.Cost, in.Currency,
+		in.Username, in.TerminalMode, in.AuthType, in.KeyID, pwdEnc, keyEnc, passEnc, in.Cost, in.Currency,
 		in.BillingCycle, in.ExpiresAt, in.PurchasedAt, in.Specs, string(tagsBytes),
 		in.Notes, now, id,
 	)

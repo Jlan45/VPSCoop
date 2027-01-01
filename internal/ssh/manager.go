@@ -2,6 +2,7 @@ package sshclient
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -46,6 +47,10 @@ type ManagedSession struct {
 	ID       string
 	HostID   string
 	HostAddr string
+	route    Route
+	scope    string
+	tmuxID   string
+	fallback bool
 	client   *ssh.Client
 	session  *ssh.Session
 	stdin    io.WriteCloser
@@ -66,28 +71,26 @@ func (m *ManagedSession) closeDone() {
 }
 
 // Attach binds a WebSocket connection to this live SSH session and replays recent terminal output.
-func (m *ManagedSession) Attach(conn *websocket.Conn, cols, rows int) {
+func (m *ManagedSession) Attach(conn *websocket.Conn, cols, rows int) bool {
 	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false
+	}
 	old := m.activeConn
 	m.activeConn = conn
-	history := m.ring.Bytes()
-	m.mu.Unlock()
-
 	if old != nil && old != conn {
 		_ = old.Close()
 	}
-
-	if len(history) > 0 {
-		m.mu.Lock()
-		if m.activeConn == conn {
-			_ = conn.WriteMessage(websocket.BinaryMessage, history)
-		}
-		m.mu.Unlock()
+	if history := m.ring.Bytes(); len(history) > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		_ = conn.WriteMessage(websocket.BinaryMessage, history)
 	}
-
-	if cols > 0 && rows > 0 {
+	m.mu.Unlock()
+	if cols > 0 && rows > 0 && cols <= 1000 && rows <= 1000 {
 		_ = m.session.WindowChange(rows, cols)
 	}
+	return true
 }
 
 // Detach unbinds the WebSocket without closing the underlying SSH session.
@@ -101,11 +104,15 @@ func (m *ManagedSession) Detach(conn *websocket.Conn) {
 
 func (m *ManagedSession) sendBinary(data []byte) {
 	m.mu.Lock()
-	m.ring.Write(data)
 	conn := m.activeConn
+	if m.tmuxID == "" || conn == nil {
+		m.ring.Write(data)
+	}
 	if conn != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		if err := conn.WriteMessage(websocket.BinaryMessage, data); err != nil {
 			m.activeConn = nil
+			_ = conn.Close()
 		}
 	}
 	m.mu.Unlock()
@@ -115,6 +122,7 @@ func (m *ManagedSession) sendText(msg string) {
 	m.mu.Lock()
 	conn := m.activeConn
 	if conn != nil {
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(msg))
 	}
 	m.mu.Unlock()
@@ -147,33 +155,51 @@ func (m *ManagedSession) Close() {
 // Manager holds persistent SSH sessions in memory so browser refreshes do not disconnect them.
 type Manager struct {
 	mu       sync.RWMutex
-	sessions map[string]*ManagedSession
+	sessions map[string]*ManagedSession   // reusable plain SSH shells only
+	clients  map[*ManagedSession]struct{} // includes independent tmux attachments
+	epoch    uint64
 }
 
 // NewManager creates an in-memory SSH session Manager.
 func NewManager() *Manager {
 	return &Manager{
 		sessions: make(map[string]*ManagedSession),
+		clients:  make(map[*ManagedSession]struct{}),
 	}
 }
 
-// GetOrCreate returns an existing live session for sessionID, or dials and starts a new one.
-func (mgr *Manager) GetOrCreate(sessionID string, host store.HostWithSecrets, cols, rows int, onConnect func()) (*ManagedSession, bool, error) {
-	if sessionID != "" {
-		mgr.mu.RLock()
-		existing, ok := mgr.sessions[sessionID]
-		mgr.mu.RUnlock()
-		if ok {
-			select {
-			case <-existing.done:
-				mgr.CloseSession(sessionID)
-			default:
-				return existing, true, nil
-			}
+// A tmux attachment has its own PTY and WebSocket. Never replay a different
+// client's output or share stdin with an observer.
+func (mgr *Manager) getOrCreate(sessionID string, host store.HostWithSecrets, cols, rows int, opts TerminalOptions, onConnect func()) (*ManagedSession, bool, error) {
+	scope := terminalScope(host, opts.EndpointID)
+	if (opts.TmuxID != "" && !validTarget(scope, opts.TmuxID)) || (opts.ReadOnly && opts.TmuxID == "") {
+		return nil, false, ErrInvalidTmux
+	}
+	mgr.mu.RLock()
+	epoch := mgr.epoch
+	existing := mgr.sessions[sessionID]
+	mgr.mu.RUnlock()
+	if opts.Authorized != nil && !opts.Authorized() {
+		return nil, false, errors.New("面板已锁定或登录已失效")
+	}
+	if existing != nil && opts.TmuxID == "" {
+		if existing.scope != scope {
+			return nil, false, errors.New("终端目标已变更，请关闭标签并重新连接")
+		}
+		select {
+		case <-existing.done:
+			existing.Close()
+		default:
+			return existing, true, nil
 		}
 	}
-
-	client, err := Dial(host)
+	if cols <= 0 || cols > 1000 {
+		cols = 100
+	}
+	if rows <= 0 || rows > 1000 {
+		rows = 30
+	}
+	client, route, err := DialRoute(host)
 	if err != nil {
 		return nil, false, err
 	}
@@ -181,17 +207,23 @@ func (mgr *Manager) GetOrCreate(sessionID string, host store.HostWithSecrets, co
 		onConnect()
 	}
 
+	var tmuxID string
+	fallback := false
+	if opts.TmuxID != "" || host.TerminalMode == "tmux" || (opts.ProtocolV2 && sessionID != "" && host.TerminalMode != "shell") {
+		tmuxID, err = prepareTmux(client, scope, sessionID, opts, cols, rows)
+		if err != nil {
+			if opts.TmuxID != "" || host.TerminalMode == "tmux" {
+				_ = client.Close()
+				return nil, false, err
+			}
+			fallback = true
+			tmuxID = ""
+		}
+	}
 	session, err := client.NewSession()
 	if err != nil {
 		_ = client.Close()
 		return nil, false, err
-	}
-
-	if cols <= 0 {
-		cols = 100
-	}
-	if rows <= 0 {
-		rows = 30
 	}
 
 	modes := ssh.TerminalModes{
@@ -224,38 +256,62 @@ func (mgr *Manager) GetOrCreate(sessionID string, host store.HostWithSecrets, co
 		return nil, false, err
 	}
 
-	if err := session.Shell(); err != nil {
+	if tmuxID != "" {
+		command := tmux + " attach-session"
+		if opts.ReadOnly {
+			command += " -r"
+		}
+		err = session.Start(command + " -t =" + tmuxID)
+	} else {
+		err = session.Shell()
+	}
+	if err != nil {
 		_ = session.Close()
 		_ = client.Close()
 		return nil, false, fmt.Errorf("start shell: %w", err)
 	}
 
 	ms := &ManagedSession{
+		scope:    scope,
+		tmuxID:   tmuxID,
+		fallback: fallback,
 		ID:       sessionID,
 		HostID:   host.ID,
 		HostAddr: fmt.Sprintf("%s@%s:%d", host.Username, host.Host.Host, host.Port),
+		route:    route,
 		client:   client,
 		session:  session,
 		stdin:    stdin,
 		ring:     newRingBuffer(ringBufferSize),
 		done:     make(chan struct{}),
-		onClose: func(id string) {
-			if id == "" {
-				return
-			}
-			mgr.mu.Lock()
-			if cur, exists := mgr.sessions[id]; exists && cur.closed {
-				delete(mgr.sessions, id)
-			}
-			mgr.mu.Unlock()
-		},
 	}
-
-	if sessionID != "" {
+	ms.onClose = func(id string) {
 		mgr.mu.Lock()
-		mgr.sessions[sessionID] = ms
-		mgr.mu.Unlock()
+		defer mgr.mu.Unlock()
+		delete(mgr.clients, ms)
+		if mgr.sessions[id] == ms {
+			delete(mgr.sessions, id)
+		}
 	}
+	mgr.mu.Lock()
+	if epoch != mgr.epoch {
+		mgr.mu.Unlock()
+		ms.Close()
+		return nil, false, errors.New("终端连接已取消")
+	}
+	if tmuxID == "" && sessionID != "" {
+		if current := mgr.sessions[sessionID]; current != nil {
+			mgr.mu.Unlock()
+			ms.Close()
+			if current.scope != scope {
+				return nil, false, errors.New("终端目标不匹配")
+			}
+			return current, true, nil
+		}
+		mgr.sessions[sessionID] = ms
+	}
+	mgr.clients[ms] = struct{}{}
+	mgr.mu.Unlock()
 
 	pump := func(r io.Reader) {
 		buf := make([]byte, 8192)
@@ -265,7 +321,6 @@ func (mgr *Manager) GetOrCreate(sessionID string, host store.HostWithSecrets, co
 				ms.sendBinary(buf[:n])
 			}
 			if readErr != nil {
-				ms.closeDone()
 				return
 			}
 		}
@@ -275,7 +330,11 @@ func (mgr *Manager) GetOrCreate(sessionID string, host store.HostWithSecrets, co
 	go pump(stderr)
 
 	go func() {
-		_ = session.Wait()
+		err := session.Wait()
+		var exitErr *ssh.ExitError
+		if tmuxID != "" && (err == nil || errors.As(err, &exitErr)) {
+			ms.sendText(`{"type":"exit"}`)
+		}
 		ms.sendText("\r\n\x1b[38;5;244m[SSH session closed]\x1b[0m\r\n")
 		ms.Close()
 	}()
@@ -288,7 +347,10 @@ func (mgr *Manager) GetOrCreate(sessionID string, host store.HostWithSecrets, co
 			case <-ms.done:
 				return
 			case <-ticker.C:
-				if _, _, err := client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+				timeout := time.AfterFunc(15*time.Second, ms.Close)
+				_, _, err := client.SendRequest("keepalive@openssh.com", true, nil)
+				timeout.Stop()
+				if err != nil {
 					ms.Close()
 					return
 				}
@@ -311,12 +373,13 @@ func (mgr *Manager) CloseSession(sessionID string) {
 
 // CloseAll terminates all active SSH sessions (e.g., when locking the panel).
 func (mgr *Manager) CloseAll() {
-	mgr.mu.RLock()
-	list := make([]*ManagedSession, 0, len(mgr.sessions))
-	for _, ms := range mgr.sessions {
+	mgr.mu.Lock()
+	mgr.epoch++
+	list := make([]*ManagedSession, 0, len(mgr.clients))
+	for ms := range mgr.clients {
 		list = append(list, ms)
 	}
-	mgr.mu.RUnlock()
+	mgr.mu.Unlock()
 
 	for _, ms := range list {
 		ms.Close()
@@ -324,34 +387,55 @@ func (mgr *Manager) CloseAll() {
 }
 
 // ServeWS attaches a WebSocket client to a persistent ManagedSession.
-// Closing the WebSocket detaches without killing the SSH session unless sessionID is empty.
-func (mgr *Manager) ServeWS(conn *websocket.Conn, sessionID string, host store.HostWithSecrets, cols, rows int, onConnect func()) {
+// Closing the WebSocket detaches without killing the SSH session for ordinary persistent shells.
+func (mgr *Manager) ServeWS(conn *websocket.Conn, sessionID string, host store.HostWithSecrets, cols, rows int, opts TerminalOptions, onConnect func()) {
 	defer conn.Close()
 
 	if sessionID == "" {
+		target := fmt.Sprintf("%s@%s:%d", host.Username, host.Host.Host, host.Port)
+		if n := len(candidateRoutes(host)); n > 1 {
+			target = fmt.Sprintf("%s (racing %d routes)", target, n)
+		}
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(
-			fmt.Sprintf("\x1b[38;5;244mConnecting to %s@%s:%d...\x1b[0m\r\n", host.Username, host.Host.Host, host.Port),
+			fmt.Sprintf("\x1b[38;5;244mConnecting to %s...\x1b[0m\r\n", target),
 		))
 	}
 
-	ms, reattached, err := mgr.GetOrCreate(sessionID, host, cols, rows, onConnect)
+	ms, reattached, err := mgr.getOrCreate(sessionID, host, cols, rows, opts, onConnect)
 	if err != nil {
+		if opts.ProtocolV2 && (errors.Is(err, errNoSession) || errors.Is(err, ErrInvalidTmux)) {
+			_ = conn.WriteJSON(map[string]string{"type": "exit"})
+		}
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(
 			fmt.Sprintf("\r\n\x1b[31mConnection failed: %v\x1b[0m\r\n", err),
 		))
 		return
 	}
 
+	if opts.ProtocolV2 {
+		mode := "shell"
+		if ms.tmuxID != "" {
+			mode = "tmux"
+		}
+		_ = conn.WriteJSON(map[string]any{"type": "ready", "mode": mode, "tmuxId": ms.tmuxID, "fallback": ms.fallback, "route": ms.route})
+	}
+	if !reattached && ms.route.Addr != "" {
+		_ = conn.WriteMessage(websocket.TextMessage, []byte(
+			fmt.Sprintf("\x1b[38;5;244mConnected via %s\x1b[0m\r\n", ms.route),
+		))
+	}
 	if reattached {
 		_ = conn.WriteMessage(websocket.TextMessage, []byte(
 			"\x1b[38;5;244m[Reattached to active SSH session]\x1b[0m\r\n",
 		))
 	}
 
-	ms.Attach(conn, cols, rows)
+	if !ms.Attach(conn, cols, rows) {
+		return
+	}
 	defer func() {
 		ms.Detach(conn)
-		if sessionID == "" {
+		if sessionID == "" || ms.tmuxID != "" {
 			ms.Close()
 		}
 	}()
@@ -367,21 +451,26 @@ func (mgr *Manager) ServeWS(conn *websocket.Conn, sessionID string, host store.H
 			if len(payload) > 0 && payload[0] == '{' && json.Unmarshal(payload, &ctrl) == nil && ctrl.Type != "" {
 				switch ctrl.Type {
 				case "resize":
-					if ctrl.Cols > 0 && ctrl.Rows > 0 {
+					if ctrl.Cols > 0 && ctrl.Rows > 0 && ctrl.Cols <= 1000 && ctrl.Rows <= 1000 {
 						_ = ms.session.WindowChange(ctrl.Rows, ctrl.Cols)
 					}
 				case "input":
-					if ctrl.Data != "" {
+					if !opts.ReadOnly && ctrl.Data != "" {
 						_, _ = ms.stdin.Write([]byte(ctrl.Data))
 					}
 				case "close":
 					ms.Close()
 					return
 				case "ping":
-					// keepalive
+					if opts.ProtocolV2 {
+						ms.sendText(`{"type":"pong"}`)
+					}
 				}
 				continue
 			}
+		}
+		if opts.ReadOnly {
+			continue
 		}
 		if _, err := ms.stdin.Write(payload); err != nil {
 			return

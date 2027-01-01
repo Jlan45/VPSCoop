@@ -48,6 +48,7 @@ type exportedHost struct {
 	Port         int                  `json:"port"`
 	Endpoints    []store.HostEndpoint `json:"endpoints"`
 	Username     string               `json:"username"`
+	TerminalMode string               `json:"terminalMode"`
 	AuthType     string               `json:"authType"`
 	KeyID        string               `json:"keyId"`
 	Password     string               `json:"password"`
@@ -152,6 +153,7 @@ func ExportEncrypted(st store.DataStore, dataDir, passphrase string) ([]byte, er
 			Port:         full.Port,
 			Endpoints:    full.Endpoints,
 			Username:     full.Username,
+			TerminalMode: full.TerminalMode,
 			AuthType:     full.AuthType,
 			KeyID:        full.KeyID,
 			Password:     full.Password,
@@ -342,6 +344,7 @@ func ImportEncrypted(st store.DataStore, dataDir string, envelopeBytes []byte, p
 			Port:         h.Port,
 			Endpoints:    h.Endpoints,
 			Username:     h.Username,
+			TerminalMode: h.TerminalMode,
 			AuthType:     h.AuthType,
 			KeyID:        mappedKeyID,
 			Password:     h.Password,

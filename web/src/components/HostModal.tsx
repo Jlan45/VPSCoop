@@ -32,6 +32,7 @@ const emptyForm = (): HostInput => ({
   port: 22,
   endpoints: [],
   username: 'root',
+  terminalMode: 'auto',
   authType: 'password',
   keyId: '',
   password: '',
@@ -66,6 +67,7 @@ export const HostModal: React.FC<HostModalProps> = ({ open, host, savedKeys, onC
         port: host.port || 22,
         endpoints: host.endpoints || [],
         username: host.username || 'root',
+        terminalMode: host.terminalMode || 'auto',
         authType: host.authType || 'password',
         keyId: host.keyId || '',
         password: '',
@@ -205,6 +207,21 @@ export const HostModal: React.FC<HostModalProps> = ({ open, host, savedKeys, onC
               </div>
             </div>
 
+            <div>
+              <label className={labelCls} htmlFor="terminal-mode">新建终端模式</label>
+              <select
+                id="terminal-mode"
+                className={inputCls}
+                value={form.terminalMode}
+                onChange={(e) => setForm({ ...form, terminalMode: e.target.value as HostInput['terminalMode'] })}
+              >
+                <option value="auto">自动 · 优先 tmux，不可用时使用普通 Shell</option>
+                <option value="tmux">仅 tmux · 需要目标主机已安装 tmux</option>
+                <option value="shell">普通 Shell · 不使用 tmux</option>
+              </select>
+              <p className="mt-1.5 text-xs text-zinc-500">tmux 会话在锁定面板或断开 SSH 后仍可在远端运行。更改仅影响新终端。</p>
+            </div>
+
             {/* Extra Endpoints */}
             <div className="rounded-xl border border-white/[0.06] bg-zinc-950/50 p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -228,6 +245,9 @@ export const HostModal: React.FC<HostModalProps> = ({ open, host, savedKeys, onC
                   添加入口
                 </button>
               </div>
+              <p className="text-[11px] leading-relaxed text-zinc-500">
+                SSH / SCP / 监控默认在主地址与所有备用入口间自动竞速，优先使用上次成功的通道；主机卡片上的“锁定通道”可强制单一入口。
+              </p>
               {(form.endpoints || []).length > 0 && (
                 <div className="space-y-2">
                   {(form.endpoints || []).map((ep, idx) => (

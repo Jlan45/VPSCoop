@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -52,10 +51,8 @@ func sameOrigin(r *http.Request) bool {
 	return false
 }
 
-// Dial establishes an SSH client connection using the host's configured auth method.
-func Dial(host store.HostWithSecrets) (*ssh.Client, error) {
-	var authMethods []ssh.AuthMethod
-
+func authMethods(host store.HostWithSecrets) ([]ssh.AuthMethod, error) {
+	var methods []ssh.AuthMethod
 	if host.AuthType == "key" && strings.TrimSpace(host.PrivateKey) != "" {
 		var signer ssh.Signer
 		var err error
@@ -67,12 +64,11 @@ func Dial(host store.HostWithSecrets) (*ssh.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid private key: %w", err)
 		}
-		authMethods = append(authMethods, ssh.PublicKeys(signer))
+		methods = append(methods, ssh.PublicKeys(signer))
 	}
-
 	if host.Password != "" {
-		authMethods = append(authMethods, ssh.Password(host.Password))
-		authMethods = append(authMethods, ssh.KeyboardInteractive(
+		methods = append(methods, ssh.Password(host.Password))
+		methods = append(methods, ssh.KeyboardInteractive(
 			func(user, instruction string, questions []string, echos []bool) ([]string, error) {
 				answers := make([]string, len(questions))
 				for i := range questions {
@@ -82,24 +78,32 @@ func Dial(host store.HostWithSecrets) (*ssh.Client, error) {
 			},
 		))
 	}
-
-	if len(authMethods) == 0 {
+	if len(methods) == 0 {
 		return nil, fmt.Errorf("no authentication credentials configured for host %q", host.Name)
 	}
+	return methods, nil
+}
 
+// Dial establishes an SSH client connection, racing the primary address and
+// alternate endpoints unless the host was pinned to one of them.
+func Dial(host store.HostWithSecrets) (*ssh.Client, error) {
+	client, _, err := DialRoute(host)
+	return client, err
+}
+
+// DialRoute is Dial that also reports which address won.
+func DialRoute(host store.HostWithSecrets) (*ssh.Client, Route, error) {
+	auth, err := authMethods(host)
+	if err != nil {
+		return nil, Route{}, err
+	}
 	cfg := &ssh.ClientConfig{
 		User:            host.Username,
-		Auth:            authMethods,
+		Auth:            auth,
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // Personal VPS panel convenience
 		Timeout:         12 * time.Second,
 	}
-
-	addr := net.JoinHostPort(host.Host.Host, strconv.Itoa(host.Port))
-	client, err := ssh.Dial("tcp", addr, cfg)
-	if err != nil {
-		return nil, fmt.Errorf("ssh dial %s: %w", addr, err)
-	}
-	return client, nil
+	return dialRoutes(host.ID, candidateRoutes(host), cfg)
 }
 
 // DialWithKey tests connecting to a host exclusively using the provided private key and passphrase.
@@ -120,8 +124,8 @@ func DialWithKey(host store.HostWithSecrets, privateKey, passphrase string) (*ss
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
 		Timeout:         10 * time.Second,
 	}
-	addr := net.JoinHostPort(host.Host.Host, strconv.Itoa(host.Port))
-	return ssh.Dial("tcp", addr, cfg)
+	client, _, err := dialRoutes(host.ID, candidateRoutes(host), cfg)
+	return client, err
 }
 
 type wsControlMsg struct {
@@ -153,11 +157,12 @@ func HandleTerminalWS(w http.ResponseWriter, r *http.Request, host store.HostWit
 
 	sendText(fmt.Sprintf("\x1b[38;5;244mConnecting to %s@%s:%d...\x1b[0m\r\n", host.Username, host.Host.Host, host.Port))
 
-	client, err := Dial(host)
+	client, route, err := DialRoute(host)
 	if err != nil {
 		sendText(fmt.Sprintf("\r\n\x1b[31mConnection failed: %v\x1b[0m\r\n", err))
 		return
 	}
+	sendText(fmt.Sprintf("\x1b[38;5;244mConnected via %s\x1b[0m\r\n", route))
 	defer client.Close()
 
 	if onConnect != nil {

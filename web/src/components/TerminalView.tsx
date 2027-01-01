@@ -4,6 +4,12 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import {
   RotateCw,
+  Columns2,
+  Rows2,
+  PanelsTopLeft,
+  ArrowRightLeft,
+  Unplug,
+  Eye,
   Trash2,
   FolderOpen,
   Upload,
@@ -17,12 +23,16 @@ import { ScpFileManager } from './ScpFileManager';
 
 interface TerminalViewProps {
   host: Host;
-  sessionId?: string;
+  sessionId: string;
+  tmuxId?: string;
+  readOnly?: boolean;
+  onTmuxReady: (tab: string, id: string) => void;
+  onSessions: () => void;
+  onDetach: () => void;
   endpointId?: string;
   endpointLabel?: string;
   active: boolean;
   themeMode?: 'dark' | 'light';
-  onOpenScp?: (host: Host) => void;
 }
 
 const DARK_TERM_THEME = {
@@ -76,15 +86,30 @@ const LIGHT_TERM_THEME = {
 export const TerminalView: React.FC<TerminalViewProps> = ({
   host,
   sessionId,
+  tmuxId,
+  readOnly = false,
+  onTmuxReady,
+  onSessions,
+  onDetach,
   endpointId,
   endpointLabel,
   active,
   themeMode = 'dark',
 }) => {
+  const endpoint = host.endpoints?.find(ep => ep.id === endpointId);
+  const [route, setRoute] = useState<{ label: string; addr: string } | null>(null);
+  const autoRoute = !endpointId && (host.endpoints?.length ?? 0) > 0;
+  const address = autoRoute && route
+    ? `${host.username}@${route.addr}`
+    : `${host.username}@${endpoint?.host || host.host}:${endpoint?.port || host.port}`;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const remoteRef = useRef(tmuxId);
+  const [fallback, setFallback] = useState(false);
+  const [suspended, setSuspended] = useState(Boolean(tmuxId && !active));
+  const [busy, setBusy] = useState(false);
   const cwdRef = useRef<string>('~');
   const dragCounterRef = useRef(0);
 
@@ -93,14 +118,28 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [detectedCwd, setDetectedCwd] = useState('~');
   const [dragOver, setDragOver] = useState(false);
-  const [uploadNotice, setUploadNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Hidden tmux tabs release their SSH client. The remote processes remain alive.
+  useEffect(() => {
+    if (active) {
+      setSuspended(false);
+    } else if (tmuxId) {
+      const timer = window.setTimeout(() => setSuspended(true), 60_000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [active, tmuxId]);
 
   useEffect(() => {
+    if (suspended) return;
     const el = containerRef.current;
     if (!el) return;
 
+    cwdRef.current = '~';
+    setDetectedCwd('~');
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: !readOnly,
+      disableStdin: readOnly,
       fontSize: 13.5,
       lineHeight: 1.3,
       fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -117,6 +156,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
     // Track OSC 7 working directory reports if emitted by the remote shell
     const oscDisp = term.parser.registerOscHandler(7, (data) => {
+      if (remoteRef.current) return true;
       try {
         const u = new URL(data);
         if (u.protocol === 'file:' && u.pathname) {
@@ -134,72 +174,100 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     fitRef.current = fitAddon;
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const epQuery = endpointId ? `&endpointId=${encodeURIComponent(endpointId)}` : '';
-    const sidQuery = sessionId ? `&sessionId=${encodeURIComponent(sessionId)}` : '';
-    const wsUrl = `${proto}//${window.location.host}/api/ws/ssh/${host.id}?cols=${term.cols}&rows=${term.rows}${epQuery}${sidQuery}`;
-    const ws = new WebSocket(wsUrl);
-    ws.binaryType = 'arraybuffer';
-    wsRef.current = ws;
-    setStatus('connecting');
+    let disposed = false;
+    let ws: WebSocket;
+    let attempts = 0;
+    let retryTimer: number | undefined;
+    let lastMessage = Date.now();
+    let ready = false;
 
-    ws.onopen = () => {
-      setStatus('connected');
+    const resize = () => {
+      if (!el.clientWidth || !el.clientHeight) return;
       fitAddon.fit();
-      ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-    };
-
-    ws.onmessage = (ev) => {
-      if (typeof ev.data === 'string') {
-        term.write(ev.data);
-      } else if (ev.data instanceof ArrayBuffer) {
-        term.write(new Uint8Array(ev.data));
+      if (ready && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
       }
     };
 
-    ws.onclose = () => {
-      setStatus('disconnected');
-    };
+    const connect = () => {
+      ready = false;
+      let ended = false;
+      lastMessage = Date.now();
+      setStatus('connecting');
+      const query = new URLSearchParams({
+        protocol: '2', sessionId, cols: String(term.cols), rows: String(term.rows),
+      });
+      if (endpointId) query.set('endpointId', endpointId);
+      if (remoteRef.current) query.set('tmuxId', remoteRef.current);
+      if (readOnly) query.set('readOnly', '1');
+      ws = new WebSocket(`${proto}//${window.location.host}/api/ws/ssh/${host.id}?${query}`);
+      ws.binaryType = 'arraybuffer';
+      wsRef.current = ws;
 
-    ws.onerror = () => {
-      setStatus('disconnected');
+      ws.onmessage = ({ data }) => {
+        if (disposed) return;
+        lastMessage = Date.now();
+        if (typeof data === 'string' && data.startsWith('{')) {
+          const event = JSON.parse(data);
+          if (event.type === 'ready') {
+            if (attempts) term.reset();
+            attempts = 0;
+            ready = true;
+            if (event.mode === 'tmux') {
+              remoteRef.current = event.tmuxId;
+              onTmuxReady(sessionId, event.tmuxId);
+            }
+            setFallback(event.fallback);
+            if (event.route?.addr) setRoute(event.route);
+            setStatus('connected');
+            resize();
+          }
+          if (event.type === 'exit') ended = true;
+          return;
+        }
+        term.write(typeof data === 'string' ? data : new Uint8Array(data));
+      };
+
+      ws.onclose = () => {
+        if (disposed) return;
+        ready = false;
+        setStatus('disconnected');
+        if (!ended && remoteRef.current && attempts < 5) {
+          const delay = 2 ** attempts++;
+          term.writeln(`\r\n[连接中断，${delay} 秒后尝试恢复 tmux · ${attempts}/5]`);
+          retryTimer = window.setTimeout(connect, delay * 1000);
+        }
+      };
     };
 
     const dataDisp = term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (ready && !readOnly && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'input', data }));
       }
     });
 
-    const resizeObserver = new ResizeObserver(() => {
-      if (!fitRef.current || !termRef.current) return;
-      fitRef.current.fit();
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(
-          JSON.stringify({
-            type: 'resize',
-            cols: termRef.current.cols,
-            rows: termRef.current.rows,
-          })
-        );
-      }
-    });
+    const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(el);
-
+    connect();
     const pingInterval = window.setInterval(() => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'ping' }));
-      }
-    }, 25000);
+      if (Date.now() - lastMessage > 65_000) ws.close();
+      else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+    }, 25_000);
 
     return () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
       window.clearInterval(pingInterval);
       resizeObserver.disconnect();
       oscDisp.dispose();
       dataDisp.dispose();
       ws.close();
+      wsRef.current = null;
+      termRef.current = null;
+      fitRef.current = null;
       term.dispose();
     };
-  }, [host.id, sessionId, endpointId, connectSeq]);
+  }, [host.id, sessionId, endpointId, connectSeq, readOnly, suspended, onTmuxReady]);
 
   useEffect(() => {
     if (active && fitRef.current && termRef.current) {
@@ -218,7 +286,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
       }, 40);
       return () => window.clearTimeout(timer);
     }
-  }, [active, drawerOpen]);
+  }, [active, drawerOpen, suspended, connectSeq]);
 
   useEffect(() => {
     if (termRef.current) {
@@ -227,25 +295,60 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
     }
   }, [themeMode]);
 
-  const handleTerminalDrop = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const list = Array.from(files);
-    const targetDir = cwdRef.current || '~';
+  const tmuxAction = async (action: 'split-horizontal' | 'split-vertical' | 'next-pane') => {
+    if (!tmuxId || readOnly || busy) return;
+    setBusy(true);
     try {
+      await api.tmux(host.id, endpointId, { action, id: tmuxId });
+      termRef.current?.focus();
+    } catch (err) {
+      setNotice({ ok: false, text: String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const currentDir = async () => {
+    if (!remoteRef.current) return cwdRef.current;
+    const { cwd } = await api.tmux(host.id, endpointId, { action: 'cwd', id: remoteRef.current });
+    if (!cwd) throw new Error('无法获取当前面板目录');
+    setDetectedCwd(cwd);
+    return cwd;
+  };
+
+  const toggleDrawer = async () => {
+    if (drawerOpen) return setDrawerOpen(false);
+    setBusy(true);
+    try {
+      await currentDir();
+    } catch (err) {
+      setDetectedCwd('~');
+      setNotice({ ok: false, text: `已打开主目录，无法同步路径 · ${err}` });
+    } finally {
+      setBusy(false);
+      setDrawerOpen(true);
+    }
+  };
+
+  const handleTerminalDrop = async (files: FileList | null) => {
+    if (!files || !files.length || readOnly || status !== 'connected') return;
+    const list = Array.from(files);
+    try {
+      const targetDir = await currentDir();
       for (let i = 0; i < list.length; i++) {
-        setUploadNotice({
+        setNotice({
           ok: true,
           text: `正在通过 SCP 上传 (${i + 1}/${list.length}) ${list[i].name} → ${targetDir} ...`,
         });
         await api.scpUpload(host.id, targetDir, list[i], endpointId);
       }
-      setUploadNotice({
+      setNotice({
         ok: true,
         text: `已上传 ${list.length} 个文件到 ${targetDir}`,
       });
-      window.setTimeout(() => setUploadNotice(null), 4000);
+      window.setTimeout(() => setNotice(null), 4000);
     } catch (err: any) {
-      setUploadNotice({
+      setNotice({
         ok: false,
         text: err?.message || 'SCP 上传失败',
       });
@@ -261,68 +364,51 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
   return (
     <div className="flex h-full flex-col bg-[#09090b]">
       {/* Terminal Toolbar */}
-      <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0e0e11] px-4 py-2">
-        <div className="flex items-center gap-3 text-xs">
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-zinc-300">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0e0e11] px-3 py-2 text-xs">
+        <div className="flex min-w-0 flex-1 basis-52 items-center gap-2">
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-zinc-300">
             <span className={`h-2 w-2 rounded-full ${statusBadge.dot}`} />
             {statusBadge.text}
           </span>
-          <span className="font-mono text-zinc-400">
-            {host.username}@{host.host}:{host.port}
+          {readOnly && <span className="inline-flex shrink-0 items-center gap-1 text-sky-400"><Eye size={14} />只读</span>}
+          {(tmuxId || status === 'connected') && (
+            <span className="shrink-0 rounded bg-white/[0.04] px-2 py-1 font-mono text-zinc-300"
+              title={tmuxId ? `tmux -L vpscoop attach -t ${tmuxId}` : fallback ? '远端 tmux 不可用，已回退普通 Shell' : '普通 Shell'}>
+              {tmuxId ? 'tmux' : fallback ? 'Shell · 回退' : 'Shell'}
+            </span>
+          )}
+          <span className="truncate font-mono text-zinc-400"
+            title={autoRoute ? `${host.name} · 自动选路：主地址与 ${host.endpoints?.length} 个备用入口竞速，当前 ${route ? route.label : '探测中'}` : `${host.name} · ${address}`}>
+            {autoRoute ? `自动 · ${route ? `${route.label} · ` : ''}` : endpointLabel ? `锁定 ${endpointLabel} · ` : ''}{address}
           </span>
-          {endpointLabel && (
-            <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-300">
-              {endpointLabel}
-            </span>
-          )}
-          {host.provider && (
-            <span className="hidden rounded bg-white/[0.05] px-2 py-0.5 text-[11px] text-zinc-400 sm:inline">
-              {host.provider}
-            </span>
-          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="terminal-tools flex max-w-full shrink-0 flex-wrap items-center gap-1">
+          {tmuxId && !readOnly && (
+            <>
+              <button title="左右分屏" disabled={busy || status !== 'connected'} onClick={() => tmuxAction('split-horizontal')}><Columns2 size={15} /></button>
+              <button title="上下分屏" disabled={busy || status !== 'connected'} onClick={() => tmuxAction('split-vertical')}><Rows2 size={15} /></button>
+              <button title="切换面板" disabled={busy || status !== 'connected'} onClick={() => tmuxAction('next-pane')}><ArrowRightLeft size={15} /></button>
+            </>
+          )}
+          {!readOnly && (
+            <>
+              <button onClick={onSessions} title="远程会话管理"><PanelsTopLeft size={15} />会话</button>
+              <button disabled={busy} onClick={toggleDrawer} title="SCP 文件管理">
+                {drawerOpen ? <PanelRightClose size={15} /> : <FolderOpen size={15} />}SCP
+              </button>
+            </>
+          )}
+          <button onClick={() => termRef.current?.clear()} title="清屏"><Trash2 size={15} /></button>
           <button
-            type="button"
-            onClick={() => setDrawerOpen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition ${
-              drawerOpen
-                ? 'border-sky-500/40 bg-sky-500/15 text-sky-300'
-                : 'border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.08]'
-            }`}
-            title="在右侧展开/收起 SCP 文件管理面板"
-          >
-            {drawerOpen ? (
-              <PanelRightClose className="h-3.5 w-3.5 text-sky-400" />
-            ) : (
-              <FolderOpen className="h-3.5 w-3.5 text-sky-400" />
-            )}
-            SCP 侧栏
-          </button>
-          <button
-            type="button"
-            onClick={() => termRef.current?.clear()}
-            className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-white/[0.08]"
-            title="清屏"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            清屏
-          </button>
-          <button
-            type="button"
+            disabled={status === 'connecting'}
             onClick={async () => {
-              if (sessionId) {
-                await api.closeSshSession(sessionId).catch(() => {});
-              }
+              if (!tmuxId) await api.closeSshSession(sessionId).catch(() => {});
               setConnectSeq((s) => s + 1);
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-white/[0.08]"
-            title="断开并重新连接"
-          >
-            <RotateCw className="h-3.5 w-3.5 text-emerald-400" />
-            重连
-          </button>
+            title={tmuxId ? '重新附加远程会话' : '断开并重新连接'}
+          ><RotateCw size={15} />重连</button>
+          {tmuxId && <button onClick={onDetach} title="关闭标签并保留远程会话"><Unplug size={15} />{readOnly ? '退出旁观' : '转后台'}</button>}
         </div>
       </div>
 
@@ -334,6 +420,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           onDragEnter={(e) => {
             e.preventDefault();
             e.stopPropagation();
+            if (readOnly || status !== 'connected') return;
             dragCounterRef.current += 1;
             setDragOver(true);
           }}
@@ -360,17 +447,17 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         >
           <div ref={containerRef} className="h-full w-full" />
 
-          {uploadNotice && (
+          {notice && (
             <div
               className={`absolute right-4 top-3 z-20 flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs shadow-xl backdrop-blur-sm ${
-                uploadNotice.ok
+                notice.ok
                   ? 'border-emerald-500/30 bg-zinc-950/90 text-emerald-300'
                   : 'border-red-500/30 bg-zinc-950/90 text-red-300'
               }`}
             >
               <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-              <span>{uploadNotice.text}</span>
-              <button type="button" onClick={() => setUploadNotice(null)}>
+              <span>{notice.text}</span>
+              <button type="button" onClick={() => setNotice(null)}>
                 <X className="h-3 w-3 opacity-70 hover:opacity-100" />
               </button>
             </div>
@@ -381,7 +468,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
               <div className="rounded-xl bg-zinc-950/90 px-6 py-4 text-center shadow-xl">
                 <Upload className="mx-auto mb-2 h-6 w-6 text-emerald-400" />
                 <p className="text-sm font-medium text-zinc-100">
-                  松开通过 SCP 上传到 <span className="font-mono text-emerald-300">{detectedCwd}</span>
+                  松开通过 SCP 上传到 <span className="font-mono text-emerald-300">{tmuxId ? '当前 tmux 面板目录' : detectedCwd}</span>
                 </p>
               </div>
             </div>
@@ -390,7 +477,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
 
         {/* Collapsible Right-Side SCP File Manager Drawer */}
         {drawerOpen && (
-          <div className="h-full w-[420px] shrink-0 border-l border-white/[0.08] xl:w-[480px]">
+          <div className="h-full w-[420px] max-w-full shrink-0 border-l border-white/[0.08] xl:w-[480px]">
             <ScpFileManager host={host} endpointId={endpointId} initialPath={detectedCwd} compact />
           </div>
         )}

@@ -270,3 +270,23 @@ html.light .text-rose-400,
 html.light .hover\:text-red-400:hover {
   color: var(--vp-accent-red-strong) !important;
 }
+
+.terminal-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.5rem;
+  border-radius: 0.45rem;
+  color: var(--vp-text-secondary);
+  transition: background-color 150ms;
+}
+
+.terminal-tools button:hover:not(:disabled) {
+  background: var(--vp-bg-hover);
+  color: var(--vp-text-primary);
+}
+
+.terminal-tools button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
