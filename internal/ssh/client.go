@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,9 +23,33 @@ import (
 var Upgrader = websocket.Upgrader{
 	ReadBufferSize:  8192,
 	WriteBufferSize: 8192,
-	CheckOrigin: func(r *http.Request) bool {
-		return true
-	},
+	CheckOrigin:     sameOrigin,
+}
+
+// sameOrigin blocks cross-site WebSocket hijacking: SameSite=Lax cookies still
+// ride along from other ports/subdomains of the same site.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true // non-browser client
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	for _, h := range []string{r.Host, r.Header.Get("X-Forwarded-Host")} {
+		for _, part := range strings.Split(h, ",") {
+			if part = strings.TrimSpace(part); part != "" && strings.EqualFold(part, u.Host) {
+				return true
+			}
+		}
+	}
+	for _, allowed := range strings.Split(os.Getenv("VPSCOOP_ALLOWED_ORIGINS"), ",") {
+		if allowed = strings.TrimRight(strings.TrimSpace(allowed), "/"); allowed != "" && strings.EqualFold(allowed, origin) {
+			return true
+		}
+	}
+	return false
 }
 
 // Dial establishes an SSH client connection using the host's configured auth method.
