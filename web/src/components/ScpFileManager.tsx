@@ -1,60 +1,54 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Folder,
-  FileText,
-  Link2,
-  ArrowUp,
-  Home,
-  RefreshCw,
-  Upload,
-  FolderPlus,
-  Download,
-  Pencil,
-  Trash2,
-  Eye,
-  Terminal as TerminalIcon,
-  Search,
-  X,
-  Save,
+  ArrowUp, ChevronRight, Download, Eye, File, Folder, FolderOpen, FolderPlus, Home, Link2, Loader2, Pencil, RefreshCw,
+  Search, SquareTerminal, TextCursorInput, Trash2, Upload,
 } from 'lucide-react';
 import { api } from '../api';
 import type { FileEntry, Host } from '../types';
 import { formatBytes } from '../utils/format';
+import { Button } from '@/components/ui/button';
+import { Callout } from '@/components/ui/callout';
+import { confirm } from '@/components/ui/confirm';
+import {
+  Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { toast } from '@/components/ui/toaster';
+import { Empty, Td, Th } from '@/components/ops';
+import { cn } from '@/lib/cn';
 
 interface ScpFileManagerProps {
   host: Host;
   endpointId?: string;
   initialPath?: string;
+  /** Narrow drawer inside a terminal tab: hides permissions/mtime and the SSH shortcut. */
   compact?: boolean;
   onOpenSsh?: (host: Host) => void;
 }
 
-export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
-  host,
-  endpointId,
-  initialPath,
-  compact = false,
-  onOpenSsh,
-}) => {
+const join = (dir: string, name: string) => (dir === '/' ? `/${name}` : `${dir}/${name}`);
+
+export const ScpFileManager: React.FC<ScpFileManagerProps> = ({ host, endpointId, initialPath, compact = false, onOpenSsh }) => {
   const [currentPath, setCurrentPath] = useState('~');
   const [pathInput, setPathInput] = useState('~');
+  const [editingPath, setEditingPath] = useState(false);
   const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState('');
   const [error, setError] = useState('');
   const [filter, setFilter] = useState('');
   const [dragOver, setDragOver] = useState(false);
-  const [uploadStatus, setUploadStatus] = useState('');
   const dragCounterRef = useRef(0);
-
-  // Preview/Edit modal state
-  const [editingFile, setEditingFile] = useState<{
-    entry: FileEntry;
-    content: string;
-    saving: boolean;
-  } | null>(null);
-
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [editingFile, setEditingFile] = useState<{ entry: FileEntry; content: string; saving: boolean } | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [nameDialog, setNameDialog] = useState<
+    { kind: 'mkdir' } | { kind: 'rename'; entry: FileEntry } | null
+  >(null);
 
   const loadDir = useCallback(
     async (targetPath: string) => {
@@ -69,13 +63,14 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
         setEntries(sorted);
         setCurrentPath(res.path);
         setPathInput(res.path);
+        setLoaded(true);
       } catch (err: any) {
         setError(err?.message || '无法读取远程目录');
       } finally {
         setLoading(false);
       }
     },
-    [host.id, endpointId]
+    [host.id, endpointId],
   );
 
   useEffect(() => {
@@ -96,9 +91,10 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
     setError('');
     try {
       for (let i = 0; i < list.length; i++) {
-        setUploadStatus(`正在上传 (${i + 1}/${list.length}): ${list[i].name}`);
+        setUploadStatus(`${i + 1}/${list.length} ${list[i].name}`);
         await api.scpUpload(host.id, currentPath, list[i], endpointId);
       }
+      toast.success(`已上传 ${list.length} 个文件`, { description: currentPath });
       await loadDir(currentPath);
     } catch (err: any) {
       setError(err?.message || 'SCP 上传失败');
@@ -109,36 +105,32 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
     }
   };
 
-  const handleMkdir = async () => {
-    const name = window.prompt('新建文件夹名称：');
-    if (!name || !name.trim()) return;
-    const target = currentPath === '/' ? `/${name.trim()}` : `${currentPath}/${name.trim()}`;
-    try {
-      await api.scpMkdir(host.id, target, endpointId);
-      await loadDir(currentPath);
-    } catch (err: any) {
-      setError(err?.message || '创建文件夹失败');
+  const submitName = async (name: string) => {
+    if (!nameDialog) return;
+    if (nameDialog.kind === 'mkdir') {
+      await api.scpMkdir(host.id, join(currentPath, name), endpointId);
+      toast.success(`已创建文件夹 ${name}`);
+    } else {
+      if (name === nameDialog.entry.name) return;
+      await api.scpRename(host.id, nameDialog.entry.path, join(currentPath, name), endpointId);
+      toast.success(`已重命名为 ${name}`);
     }
-  };
-
-  const handleRename = async (entry: FileEntry) => {
-    const nextName = window.prompt('重命名为：', entry.name);
-    if (!nextName || !nextName.trim() || nextName.trim() === entry.name) return;
-    const newPath =
-      currentPath === '/' ? `/${nextName.trim()}` : `${currentPath}/${nextName.trim()}`;
-    try {
-      await api.scpRename(host.id, entry.path, newPath, endpointId);
-      await loadDir(currentPath);
-    } catch (err: any) {
-      setError(err?.message || '重命名失败');
-    }
+    await loadDir(currentPath);
   };
 
   const handleDelete = async (entry: FileEntry) => {
-    const ok = window.confirm(`确定要永久删除 ${entry.isDir ? '文件夹' : '文件'} "${entry.name}" 吗？`);
+    const ok = await confirm({
+      title: `删除${entry.isDir ? '文件夹' : '文件'} ${entry.name}？`,
+      description: entry.isDir
+        ? `文件夹及其中所有内容会从 ${host.name} 上永久删除，无法恢复。`
+        : `文件会从 ${host.name} 上永久删除，无法恢复。`,
+      confirmText: '删除',
+      destructive: true,
+    });
     if (!ok) return;
     try {
       await api.scpDelete(host.id, entry.path, endpointId);
+      toast.success(`已删除 ${entry.name}`);
       await loadDir(currentPath);
     } catch (err: any) {
       setError(err?.message || '删除失败');
@@ -147,36 +139,41 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
 
   const handlePreview = async (entry: FileEntry) => {
     setError('');
+    setOpening(entry.path);
     try {
       const res = await api.scpRead(host.id, entry.path, endpointId);
       setEditingFile({ entry, content: res.content, saving: false });
     } catch (err: any) {
       setError(err?.message || '无法预览该文件');
+    } finally {
+      setOpening(null);
     }
   };
 
+  const [saveError, setSaveError] = useState('');
   const handleSavePreview = async () => {
     if (!editingFile) return;
     setEditingFile({ ...editingFile, saving: true });
+    setSaveError('');
     try {
       await api.scpWrite(host.id, currentPath, editingFile.entry.name, editingFile.content, endpointId);
+      toast.success(`已保存 ${editingFile.entry.name}`);
       setEditingFile(null);
       await loadDir(currentPath);
     } catch (err: any) {
-      setError(err?.message || '保存文件失败');
+      setSaveError(err?.message || '保存文件失败');
       setEditingFile((prev) => (prev ? { ...prev, saving: false } : null));
     }
   };
 
-  const filteredEntries = entries.filter((e) =>
-    filter ? e.name.toLowerCase().includes(filter.toLowerCase()) : true
-  );
-
+  const q = filter.trim().toLowerCase();
+  const filteredEntries = q ? entries.filter((e) => e.name.toLowerCase().includes(q)) : entries;
   const breadcrumbs = currentPath.split('/').filter(Boolean);
+  const cols = compact ? 3 : 5;
 
   return (
     <div
-      className="relative flex h-full flex-col bg-[#09090b]"
+      className="relative flex h-full min-h-0 flex-1 flex-col bg-app"
       onDragEnter={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -204,310 +201,318 @@ export const ScpFileManager: React.FC<ScpFileManagerProps> = ({
         handleUploadFiles(e.dataTransfer.files);
       }}
     >
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0e0e11] px-4 py-2.5">
-        <div className={`flex min-w-0 flex-1 items-center gap-1.5 ${compact ? 'basis-full' : ''}`}>
-          <button
-            type="button"
-            onClick={() => loadDir('~')}
-            className="rounded-md border border-white/[0.08] bg-white/[0.03] p-1.5 text-zinc-300 transition hover:bg-white/[0.08]"
-            title="主目录 (~)"
-          >
-            <Home className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleGoUp}
-            disabled={currentPath === '/'}
-            className="rounded-md border border-white/[0.08] bg-white/[0.03] p-1.5 text-zinc-300 transition hover:bg-white/[0.08] disabled:opacity-40"
-            title="上级目录"
-          >
-            <ArrowUp className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => loadDir(currentPath)}
-            className="rounded-md border border-white/[0.08] bg-white/[0.03] p-1.5 text-zinc-300 transition hover:bg-white/[0.08]"
-            title="刷新"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              loadDir(pathInput);
-            }}
-            className="ml-1 flex min-w-0 flex-1 items-center"
-          >
-            <input
-              value={pathInput}
-              onChange={(e) => setPathInput(e.target.value)}
-              className="w-full rounded-md border border-white/[0.08] bg-zinc-900/90 px-2.5 py-1 font-mono text-xs text-zinc-200 outline-none focus:border-sky-500/60"
-              placeholder="/path/to/dir"
-            />
-          </form>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative hidden sm:block">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="过滤文件..."
-              className="w-36 rounded-md border border-white/[0.08] bg-zinc-900/70 py-1 pl-8 pr-2.5 text-xs text-zinc-200 placeholder-zinc-500 outline-none focus:border-sky-500/60"
-            />
-          </div>
-
-          <button
-            type="button"
-            onClick={handleMkdir}
-            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/[0.08]"
-          >
-            <FolderPlus className="h-3.5 w-3.5 text-amber-400" />
-            新建文件夹
-          </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            className="hidden"
-            onChange={(e) => handleUploadFiles(e.target.files)}
-          />
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-1.5 rounded-md bg-sky-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-sky-400 disabled:opacity-50"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            {uploading ? uploadStatus || 'SCP 上传中...' : compact ? '上传' : 'SCP 上传（支持拖拽）'}
-          </button>
-
-          {!compact && onOpenSsh && (
-            <button
-              type="button"
-              onClick={() => onOpenSsh(host)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-xs text-zinc-200 transition hover:bg-white/[0.08]"
+      <div className={cn('flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border', compact ? 'px-3 py-2' : 'min-h-11 px-4 py-2')}>
+        <div className={cn('flex min-w-0 items-center gap-0.5', compact ? 'basis-full' : 'flex-1')}>
+          <Button size="icon" variant="ghost" title="主目录 (~)" onClick={() => loadDir('~')}><Home /></Button>
+          <Button size="icon" variant="ghost" title="上级目录" disabled={currentPath === '/'} onClick={handleGoUp}><ArrowUp /></Button>
+          {editingPath ? (
+            <form
+              className="ml-1 min-w-0 flex-1"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setEditingPath(false);
+                loadDir(pathInput.trim() || '~');
+              }}
             >
-              <TerminalIcon className="h-3.5 w-3.5 text-emerald-400" />
-              SSH
-            </button>
+              <Input
+                autoFocus
+                value={pathInput}
+                onChange={(e) => setPathInput(e.target.value)}
+                onBlur={() => {
+                  setEditingPath(false);
+                  setPathInput(currentPath);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setEditingPath(false);
+                    setPathInput(currentPath);
+                  }
+                }}
+                placeholder="/path/to/dir"
+                className="h-7 font-mono text-xs"
+              />
+            </form>
+          ) : (
+            <nav className="ml-1 flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto font-mono text-xs" onDoubleClick={() => setEditingPath(true)}>
+              <Crumb onClick={() => loadDir('/')} current={breadcrumbs.length === 0}>/</Crumb>
+              {breadcrumbs.map((seg, idx) => {
+                const target = '/' + breadcrumbs.slice(0, idx + 1).join('/');
+                return (
+                  <React.Fragment key={target}>
+                    <ChevronRight className="size-3 shrink-0 text-fg-subtle" />
+                    <Crumb onClick={() => loadDir(target)} current={idx === breadcrumbs.length - 1}>{seg}</Crumb>
+                  </React.Fragment>
+                );
+              })}
+              <Button size="icon-sm" variant="ghost" title="输入路径（或双击路径栏）" className="ml-0.5" onClick={() => setEditingPath(true)}>
+                <TextCursorInput />
+              </Button>
+            </nav>
           )}
         </div>
-      </div>
 
-      {/* Breadcrumbs */}
-      <div className="flex items-center gap-1 overflow-x-auto border-b border-white/[0.05] bg-[#0b0b0e] px-4 py-1.5 font-mono text-[11px] text-zinc-400">
-        <button
-          type="button"
-          onClick={() => loadDir('/')}
-          className="rounded px-1.5 py-0.5 hover:bg-white/[0.06] hover:text-zinc-200"
-        >
-          /
-        </button>
-        {breadcrumbs.map((seg, idx) => {
-          const target = '/' + breadcrumbs.slice(0, idx + 1).join('/');
-          return (
-            <React.Fragment key={target}>
-              <span className="text-zinc-600">/</span>
-              <button
-                type="button"
-                onClick={() => loadDir(target)}
-                className="rounded px-1.5 py-0.5 hover:bg-white/[0.06] hover:text-zinc-200"
-              >
-                {seg}
-              </button>
-            </React.Fragment>
-          );
-        })}
-      </div>
-
-      {error && (
-        <div className="mx-4 mt-3 flex items-center justify-between rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-300">
-          <span>{error}</span>
-          <button type="button" onClick={() => setError('')}>
-            <X className="h-3.5 w-3.5" />
-          </button>
+        <div className={cn('flex items-center gap-1', compact ? 'basis-full' : 'shrink-0')}>
+          <Input
+            icon={<Search />}
+            className={cn('h-7 text-xs', compact ? 'w-full' : 'w-44')}
+            placeholder="过滤"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <div className={cn('flex shrink-0 items-center gap-1', compact && 'ml-auto')}>
+            <Button size="icon" variant="ghost" title="刷新" onClick={() => loadDir(currentPath)}>
+              <RefreshCw className={cn(loading && 'animate-spin')} />
+            </Button>
+            <Button size="sm" variant="ghost" title="新建文件夹" onClick={() => setNameDialog({ kind: 'mkdir' })}>
+              <FolderPlus /> {!compact && '新建文件夹'}
+            </Button>
+            {!compact && onOpenSsh && (
+              <Button size="sm" variant="ghost" title="打开 SSH 终端" onClick={() => onOpenSsh(host)}>
+                <SquareTerminal /> SSH
+              </Button>
+            )}
+            <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => handleUploadFiles(e.target.files)} />
+            <Button size="sm" variant="primary" loading={uploading} onClick={() => fileInputRef.current?.click()} title="SCP 上传（也可拖拽到此处）">
+              {!uploading && <Upload />}
+              {uploading ? `上传中 ${uploadStatus}` : '上传'}
+            </Button>
+          </div>
         </div>
+      </div>
+
+      {error && loaded && (
+        <Callout tone="danger" className={cn('mt-3', compact ? 'mx-3' : 'mx-4')}>
+          <div className="flex items-start justify-between gap-3">
+            <span className="break-words">{error}</span>
+            <button type="button" className="shrink-0 text-fg-subtle hover:text-fg" onClick={() => setError('')}>关闭</button>
+          </div>
+        </Callout>
       )}
 
-      {/* File Table */}
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
-        <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-[#101014]">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-white/[0.08] bg-white/[0.02] text-[11px] uppercase tracking-wider text-zinc-500">
+      <div className="min-h-0 flex-1 overflow-auto">
+        <table className="w-full table-fixed border-separate border-spacing-0">
+          <thead>
+            <tr>
+              <Th className={compact ? 'pl-3' : 'pl-4'}>名称</Th>
+              {!compact && <Th className="w-28">权限</Th>}
+              <Th className="w-24 text-right">大小</Th>
+              {!compact && <Th className="w-44">修改时间</Th>}
+              <Th className={cn(compact ? 'w-24 pr-3' : 'w-36 pr-4')} />
+            </tr>
+          </thead>
+          <tbody>
+            {!loaded && loading ? (
               <tr>
-                <th className="px-4 py-2.5 font-medium">名称</th>
-                <th className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-medium sm:table-cell'}>权限</th>
-                <th className="px-3 py-2.5 text-right font-medium">大小</th>
-                <th className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-medium md:table-cell'}>修改时间</th>
-                <th className="px-4 py-2.5 text-right font-medium">操作</th>
+                <td colSpan={cols}>
+                  <div className="flex items-center justify-center gap-2 py-16 text-xs text-fg-subtle">
+                    <Loader2 className="size-3.5 animate-spin" /> 正在通过 SFTP 读取目录…
+                  </div>
+                </td>
               </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.05]">
-              {loading && entries.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-zinc-500">
-                    正在通过 SSH/SCP 读取目录...
-                  </td>
-                </tr>
-              ) : filteredEntries.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-10 text-center text-zinc-500">
-                    目录为空
-                  </td>
-                </tr>
-              ) : (
-                filteredEntries.map((entry) => (
-                  <tr
-                    key={entry.path}
-                    className="group transition hover:bg-white/[0.03]"
-                  >
-                    <td className="px-4 py-2.5">
-                      {entry.isDir ? (
-                        <button
-                          type="button"
-                          onClick={() => loadDir(entry.path)}
-                          className="flex items-center gap-2.5 font-medium text-zinc-100 hover:text-sky-400"
-                        >
-                          <Folder className="h-4 w-4 shrink-0 text-amber-400" />
-                          <span className={compact ? 'max-w-32 truncate' : 'truncate'} title={entry.name}>{entry.name}</span>
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-2.5 text-zinc-300">
-                          {entry.isSymlink ? (
-                            <Link2 className="h-4 w-4 shrink-0 text-violet-400" />
-                          ) : (
-                            <FileText className="h-4 w-4 shrink-0 text-zinc-500" />
-                          )}
-                          <span className={compact ? 'max-w-32 truncate' : 'truncate'} title={entry.name}>{entry.name}</span>
-                        </div>
-                      )}
-                    </td>
-                    <td className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-mono text-[11px] text-zinc-500 sm:table-cell'}>
-                      {entry.mode}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono text-zinc-400">
-                      {entry.isDir ? '—' : formatBytes(entry.size)}
-                    </td>
-                    <td className={compact ? 'hidden' : 'hidden px-3 py-2.5 font-mono text-[11px] text-zinc-500 md:table-cell'}>
-                      {entry.modTime}
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      <div className="inline-flex items-center gap-1 opacity-80 transition group-hover:opacity-100">
-                        {!entry.isDir && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handlePreview(entry)}
-                              className="rounded p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100"
-                              title="查看/编辑文本 (SCP)"
-                            >
-                              <Eye className="h-3.5 w-3.5" />
-                            </button>
-                            <a
-                              href={api.scpDownloadUrl(host.id, entry.path, endpointId)}
-                              className="rounded p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-sky-400"
-                              title="SCP 下载"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                            </a>
-                          </>
+            ) : !loaded && error ? (
+              <tr>
+                <td colSpan={cols}>
+                  <Empty icon={<FolderOpen />} title="无法读取目录">
+                    <span className="block break-words">{error}</span>
+                    <Button size="sm" className="mt-2" onClick={() => loadDir(currentPath)}><RefreshCw /> 重试</Button>
+                  </Empty>
+                </td>
+              </tr>
+            ) : filteredEntries.length === 0 ? (
+              <tr>
+                <td colSpan={cols}>
+                  <Empty icon={<FolderOpen />} title={q ? '没有匹配的文件' : '目录为空'}>
+                    {q ? `当前目录中没有包含「${filter}」的项目。` : '拖拽文件到这里上传到当前目录。'}
+                  </Empty>
+                </td>
+              </tr>
+            ) : (
+              filteredEntries.map((entry) => (
+                <tr key={entry.path} className="group hover:bg-hover">
+                  <Td className={cn('max-w-0', compact ? 'pl-3' : 'pl-4')}>
+                    {entry.isDir ? (
+                      <button
+                        type="button"
+                        onClick={() => loadDir(entry.path)}
+                        className="flex max-w-full items-center gap-2 text-fg hover:underline"
+                        title={entry.name}
+                      >
+                        <Folder className="size-3.5 shrink-0 text-fg-muted" />
+                        <span className="truncate font-mono">{entry.name}</span>
+                      </button>
+                    ) : (
+                      <span className="flex max-w-full items-center gap-2 text-fg-secondary" title={entry.name}>
+                        {entry.isSymlink ? (
+                          <Link2 className="size-3.5 shrink-0 text-fg-subtle" />
+                        ) : (
+                          <File className="size-3.5 shrink-0 text-fg-subtle" />
                         )}
-                        <button
-                          type="button"
-                          onClick={() => handleRename(entry)}
-                          className="rounded p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100"
-                          title="重命名"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(entry)}
-                          className="rounded p-1 text-zinc-400 hover:bg-red-500/15 hover:text-red-400"
-                          title="删除"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                        <span className="truncate font-mono">{entry.name}</span>
+                      </span>
+                    )}
+                  </Td>
+                  {!compact && <Td className="font-mono text-fg-subtle">{entry.mode}</Td>}
+                  <Td className="text-right tabular-nums text-fg-muted">{entry.isDir ? '—' : formatBytes(entry.size)}</Td>
+                  {!compact && <Td className="tabular-nums text-fg-muted">{entry.modTime}</Td>}
+                  <Td className={cn('text-right', compact ? 'pr-3' : 'pr-4')}>
+                    <span className={cn('inline-flex items-center opacity-0 group-hover:opacity-100 focus-within:opacity-100', opening === entry.path && 'opacity-100')}>
+                      {!entry.isDir && (
+                        <>
+                          <Button size="icon-sm" variant="ghost" title="查看 / 编辑" onClick={() => handlePreview(entry)} disabled={opening === entry.path}>
+                            {opening === entry.path ? <Loader2 className="animate-spin" /> : <Eye />}
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" title="下载" asChild>
+                            <a href={api.scpDownloadUrl(host.id, entry.path, endpointId)}><Download /></a>
+                          </Button>
+                        </>
+                      )}
+                      <Button size="icon-sm" variant="ghost" title="重命名" onClick={() => setNameDialog({ kind: 'rename', entry })}><Pencil /></Button>
+                      <Button size="icon-sm" variant="danger-ghost" title="删除" onClick={() => handleDelete(entry)}><Trash2 /></Button>
+                    </span>
+                  </Td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+        {loaded && filteredEntries.length > 0 && (
+          <button
+            type="button"
+            onClick={() => !uploading && fileInputRef.current?.click()}
+            className={cn('block w-full py-3 text-left text-[11px] text-fg-subtle hover:text-fg-muted', compact ? 'px-3' : 'px-4')}
+          >
+            拖拽文件到这里，或点击此处上传到 <span className="font-mono">{currentPath}</span>
+          </button>
+        )}
+      </div>
 
-        {/* Visible Drag & Drop Upload Strip */}
-        <div
-          onClick={() => !uploading && fileInputRef.current?.click()}
-          className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.1] bg-white/[0.02] px-4 py-3 text-xs text-zinc-400 transition hover:border-sky-400/50 hover:bg-sky-500/5 hover:text-zinc-200"
-        >
-          <Upload className="h-3.5 w-3.5 text-sky-400" />
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-ring bg-app/80 text-sm text-fg">
+          <Upload className="size-5 text-fg-muted" />
           <span>
-            {uploading
-              ? uploadStatus || '正在通过 SCP 上传...'
-              : `拖拽本地文件到页面任意位置，或点击此处通过 SCP 上传至 ${currentPath}`}
+            松开上传到 <span className="font-mono">{currentPath}</span>
           </span>
         </div>
-      </div>
-
-      {/* Drag & Drop Overlay */}
-      {dragOver && (
-        <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-sky-400/70 bg-sky-500/10 backdrop-blur-xs">
-          <div className="rounded-xl bg-zinc-950/90 px-6 py-4 text-center shadow-xl">
-            <Upload className="mx-auto mb-2 h-6 w-6 text-sky-400" />
-            <p className="text-sm font-medium text-zinc-100">松开以上传文件到 {currentPath}</p>
-            <p className="text-xs text-zinc-400">将通过 SCP 协议传输</p>
-          </div>
-        </div>
       )}
 
-      {/* Text File Editor Modal */}
-      {editingFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="flex h-[80vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#111114] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3">
-              <div>
-                <h3 className="font-mono text-sm font-semibold text-zinc-100">
-                  {editingFile.entry.path}
-                </h3>
-                <p className="text-[11px] text-zinc-500">通过 SCP 读取与保存文本文件</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={editingFile.saving}
-                  onClick={handleSavePreview}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {editingFile.saving ? '保存中...' : 'SCP 保存'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingFile(null)}
-                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
+      <Dialog
+        open={!!editingFile}
+        onOpenChange={(o) => {
+          if (o || !editingFile || editingFile.saving) return;
+          setEditingFile(null);
+          setSaveError('');
+        }}
+      >
+        <DialogContent size="xl" onInteractOutside={(e) => e.preventDefault()}>
+          <DialogHeader>
+            <DialogTitle className="truncate font-mono">{editingFile?.entry.path}</DialogTitle>
+            <DialogDescription>{host.name} · 通过 SFTP 读取，保存会覆盖远程文件</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="flex flex-col gap-3 py-0">
+            {saveError && <Callout tone="danger">{saveError}</Callout>}
             <textarea
-              value={editingFile.content}
-              onChange={(e) =>
-                setEditingFile({ ...editingFile, content: e.target.value })
-              }
+              value={editingFile?.content ?? ''}
+              onChange={(e) => setEditingFile((prev) => (prev ? { ...prev, content: e.target.value } : prev))}
               spellCheck={false}
-              className="flex-1 resize-none bg-[#09090b] p-4 font-mono text-xs leading-relaxed text-zinc-200 outline-none"
+              className="h-[60vh] w-full resize-none rounded-md border border-border bg-field p-3 font-mono text-xs leading-relaxed text-fg outline-none focus-visible:border-ring"
             />
-          </div>
-        </div>
-      )}
+          </DialogBody>
+          <DialogFooter className="mt-3">
+            <Button variant="ghost" disabled={editingFile?.saving} onClick={() => { setEditingFile(null); setSaveError(''); }}>取消</Button>
+            <Button variant="primary" loading={editingFile?.saving} onClick={handleSavePreview}>保存</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <NameDialog
+        key={nameDialog ? (nameDialog.kind === 'rename' ? nameDialog.entry.path : 'mkdir') : 'closed'}
+        state={nameDialog}
+        currentPath={currentPath}
+        onClose={() => setNameDialog(null)}
+        onSubmit={submitName}
+      />
     </div>
   );
 };
+
+function Crumb({ children, onClick, current }: { children: React.ReactNode; onClick: () => void; current?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn('shrink-0 rounded px-1.5 py-1 hover:bg-hover hover:text-fg', current ? 'text-fg' : 'text-fg-muted')}
+    >
+      {children}
+    </button>
+  );
+}
+
+function NameDialog({
+  state,
+  currentPath,
+  onClose,
+  onSubmit,
+}: {
+  state: { kind: 'mkdir' } | { kind: 'rename'; entry: FileEntry } | null;
+  currentPath: string;
+  onClose: () => void;
+  onSubmit: (name: string) => Promise<void>;
+}) {
+  const [name, setName] = useState(state?.kind === 'rename' ? state.entry.name : '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const rename = state?.kind === 'rename';
+  const trimmed = name.trim();
+  const invalid = trimmed.includes('/') ? '名称不能包含 /' : '';
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trimmed || invalid) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSubmit(trimmed);
+      onClose();
+    } catch (err: any) {
+      setError(err?.message || (rename ? '重命名失败' : '创建文件夹失败'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={!!state} onOpenChange={(o) => !o && !saving && onClose()}>
+      <DialogContent size="sm">
+        <form onSubmit={submit} className="contents">
+          <DialogHeader>
+            <DialogTitle>{rename ? '重命名' : '新建文件夹'}</DialogTitle>
+            <DialogDescription className="truncate font-mono">{currentPath}</DialogDescription>
+          </DialogHeader>
+          <DialogBody className="grid gap-3">
+            {error && <Callout tone="danger">{error}</Callout>}
+            <Field label={rename ? '新名称' : '文件夹名称'} error={invalid} required>
+              <Input
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onFocus={(e) => {
+                  // Select the stem so typing replaces the name but keeps the extension.
+                  const dot = e.target.value.lastIndexOf('.');
+                  e.target.setSelectionRange(0, rename && dot > 0 ? dot : e.target.value.length);
+                }}
+                className="font-mono"
+              />
+            </Field>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="ghost" onClick={onClose} disabled={saving}>取消</Button>
+            <Button type="submit" variant="primary" loading={saving} disabled={!trimmed || !!invalid}>
+              {rename ? '重命名' : '创建'}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

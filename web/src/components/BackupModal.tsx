@@ -1,18 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  ShieldCheck,
-  Download,
-  Upload,
-  X,
-  CheckCircle2,
-  Lock,
-  Cloud,
-  RefreshCw,
-  CloudUpload,
-  CloudDownload,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Cloud, CloudDownload, CloudUpload, Download, FileLock2, Lock, RefreshCw, Upload } from 'lucide-react';
 import { api } from '../api';
 import { formatBytes } from '../utils/format';
+import { Button } from '@/components/ui/button';
+import { Callout } from '@/components/ui/callout';
+import { confirm } from '@/components/ui/confirm';
+import {
+  Dialog,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Field } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { toast } from '@/components/ui/toaster';
 
 interface BackupModalProps {
   open: boolean;
@@ -20,18 +26,26 @@ interface BackupModalProps {
   onRestored: () => Promise<void>;
 }
 
-export const BackupModal: React.FC<BackupModalProps> = ({
-  open,
-  onClose,
-  onRestored,
-}) => {
-  const [tab, setTab] = useState<'export' | 'import' | 'webdav'>('export');
+type Tab = 'export' | 'import' | 'webdav';
+
+interface ImportSummary {
+  hostsImported: number;
+  hostsSkipped: number;
+  keysImported: number;
+  keysSkipped: number;
+  invoicesImported: number;
+}
+
+const summaryText = (s: ImportSummary) =>
+  `主机 +${s.hostsImported}（跳过 ${s.hostsSkipped}）· 密钥 +${s.keysImported}（跳过 ${s.keysSkipped}）· 账单 +${s.invoicesImported}`;
+
+export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, onRestored }) => {
+  const [tab, setTab] = useState<Tab>('export');
   const [passphrase, setPassphrase] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
   const [fileContent, setFileContent] = useState('');
   const [fileName, setFileName] = useState('');
 
-  // WebDAV state
   const [davUrl, setDavUrl] = useState('');
   const [davUser, setDavUser] = useState('');
   const [davPass, setDavPass] = useState('');
@@ -39,25 +53,14 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   const [hasDavPass, setHasDavPass] = useState(false);
   const [hasDavE2E, setHasDavE2E] = useState(false);
   const [davFiles, setDavFiles] = useState<{ name: string; size: number; lastModified: string }[]>([]);
-  const [davNotice, setDavNotice] = useState('');
 
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<null | 'export' | 'import' | 'save' | 'test' | 'push' | 'pull'>(null);
   const [error, setError] = useState('');
-  const [exportDone, setExportDone] = useState(false);
-  const [importSummary, setImportSummary] = useState<{
-    hostsImported: number;
-    hostsSkipped: number;
-    keysImported: number;
-    keysSkipped: number;
-    invoicesImported: number;
-  } | null>(null);
-
-  const fileRef = useRef<HTMLInputElement | null>(null);
+  const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
 
   useEffect(() => {
     if (!open) return;
     setError('');
-    setDavNotice('');
     api
       .getWebDAVConfig()
       .then((cfg) => {
@@ -69,29 +72,28 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       .catch(() => {});
   }, [open]);
 
-  if (!open) return null;
-
-  const handleExport = async (e: React.FormEvent) => {
-    e.preventDefault();
+  /** Run an action with a busy flag; failures land in the inline error callout. */
+  const run = async (kind: NonNullable<typeof busy>, fallback: string, fn: () => Promise<void>) => {
     setError('');
-    setExportDone(false);
-    if (!passphrase.trim()) {
-      setError('请输入用于加密备份文件的密钥/密码');
-      return;
-    }
-    if (passphrase !== confirmPass) {
-      setError('两次输入的密钥不一致');
-      return;
-    }
-    setBusy(true);
+    setBusy(kind);
     try {
-      await api.exportEncryptedBackup(passphrase);
-      setExportDone(true);
+      await fn();
     } catch (err: any) {
-      setError(err?.message || '导出失败');
+      setError(err?.message || fallback);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
+  };
+
+  const mismatch = confirmPass !== '' && passphrase !== confirmPass;
+
+  const handleExport = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passphrase.trim() || passphrase !== confirmPass) return;
+    run('export', '导出失败', async () => {
+      await api.exportEncryptedBackup(passphrase);
+      toast.success('加密备份已开始下载', { description: '密钥丢失将无法恢复，请妥善保管。' });
+    });
   };
 
   const handleFilePick = async (file: File | undefined) => {
@@ -102,485 +104,299 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     setError('');
   };
 
-  const handleImport = async (e: React.FormEvent) => {
+  const handleImport = (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
-    setImportSummary(null);
     if (!fileContent.trim()) {
       setError('请选择 .vpscoop 加密备份文件');
       return;
     }
-    if (!passphrase.trim()) {
-      setError('请输入导出时设置的解密密钥');
-      return;
-    }
-    setBusy(true);
-    try {
+    setImportSummary(null);
+    run('import', '解密或恢复失败', async () => {
       const res = await api.importEncryptedBackup(passphrase, fileContent);
       setImportSummary(res);
       await onRestored();
-    } catch (err: any) {
-      setError(err?.message || '解密或恢复失败');
-    } finally {
-      setBusy(false);
-    }
+    });
   };
 
-  const handleSaveWebDAV = async () => {
-    setError('');
-    setDavNotice('');
-    setBusy(true);
-    try {
-      await api.saveWebDAVConfig({
-        url: davUrl,
-        username: davUser,
-        password: davPass,
-        passphrase: davE2E,
-      });
-      if (davPass) setHasDavPass(true);
-      if (davE2E) setHasDavE2E(true);
+  const saveDav = async () => {
+    await api.saveWebDAVConfig({ url: davUrl, username: davUser, password: davPass, passphrase: davE2E });
+    if (davPass) setHasDavPass(true);
+    if (davE2E) setHasDavE2E(true);
+  };
+
+  const handleSaveWebDAV = () =>
+    run('save', '保存配置失败', async () => {
+      await saveDav();
       setDavPass('');
       setDavE2E('');
-      setDavNotice('WebDAV 云盘配置已加密保存');
-    } catch (err: any) {
-      setError(err?.message || '保存配置失败');
-    } finally {
-      setBusy(false);
-    }
-  };
+      toast.success('WebDAV 配置已加密保存');
+    });
 
-  const handleTestAndListWebDAV = async () => {
-    setError('');
-    setDavNotice('');
-    setBusy(true);
-    try {
-      await api.saveWebDAVConfig({
-        url: davUrl,
-        username: davUser,
-        password: davPass,
-        passphrase: davE2E,
-      });
-      if (davPass) setHasDavPass(true);
-      if (davE2E) setHasDavE2E(true);
+  const handleTestAndListWebDAV = () =>
+    run('test', '连接 WebDAV 失败', async () => {
+      await saveDav();
       await api.testWebDAV({ url: davUrl, username: davUser, password: davPass });
       const files = await api.listWebDAVFiles();
       setDavFiles(files);
-      setDavNotice(`连接成功！云盘目录中共找到 ${files.length} 个备份文件`);
-    } catch (err: any) {
-      setError(err?.message || '连接 WebDAV 失败');
-    } finally {
-      setBusy(false);
-    }
-  };
+      toast.success('连接成功', { description: `云盘中共有 ${files.length} 个备份文件` });
+    });
 
-  const handlePushWebDAV = async () => {
-    setError('');
-    setDavNotice('');
-    setBusy(true);
-    try {
-      if (davUrl || davUser || davPass || davE2E) {
-        await api.saveWebDAVConfig({
-          url: davUrl,
-          username: davUser,
-          password: davPass,
-          passphrase: davE2E,
-        });
-      }
+  const handlePushWebDAV = () =>
+    run('push', '上传同步失败', async () => {
+      if (davUrl || davUser || davPass || davE2E) await saveDav();
       const res = await api.pushWebDAV(davE2E, true);
-      const files = await api.listWebDAVFiles();
-      setDavFiles(files);
-      setDavNotice(
-        `已加密上传至云盘：${res.latest}（${formatBytes(res.bytes)}），并保留历史快照 ${res.snapshot}`
-      );
-    } catch (err: any) {
-      setError(err?.message || '上传同步失败');
-    } finally {
-      setBusy(false);
-    }
-  };
+      setDavFiles(await api.listWebDAVFiles());
+      toast.success(`已同步 ${res.latest}（${formatBytes(res.bytes)}）`, {
+        description: `历史快照：${res.snapshot}`,
+      });
+    });
 
   const handlePullWebDAV = async (filename: string) => {
-    setError('');
-    setDavNotice('');
-    setBusy(true);
-    try {
+    const ok = await confirm({
+      title: `从 ${filename} 恢复？`,
+      description: '会把快照里的主机、密钥和账单合并到本地，已存在的同名条目会跳过。',
+      confirmText: '恢复',
+    });
+    if (!ok) return;
+    run('pull', '拉取或解密失败', async () => {
       const res = await api.pullWebDAV(filename, davE2E);
-      setDavNotice(
-        `已从 ${filename} 恢复：主机 +${res.hostsImported}（跳过 ${res.hostsSkipped}），密钥 +${res.keysImported}（跳过 ${res.keysSkipped}），Invoice +${res.invoicesImported}`
-      );
       await onRestored();
-    } catch (err: any) {
-      setError(err?.message || '拉取或解密失败');
-    } finally {
-      setBusy(false);
-    }
+      toast.success(`已从 ${filename} 恢复`, { description: summaryText(res) });
+    });
   };
 
-  const inputCls =
-    'w-full rounded-lg border border-white/[0.08] bg-zinc-900/80 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-emerald-500/60';
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#111114] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
-              <ShieldCheck className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-semibold text-zinc-100">
-                全量加密备份与云盘同步
-              </h2>
-              <p className="text-[11px] text-zinc-500">
-                支持本地 .vpscoop 加密导出/恢复，以及 WebDAV 云盘跨端同步
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent size="md">
+        <DialogHeader>
+          <DialogTitle>备份与同步</DialogTitle>
+          <DialogDescription>
+            主机凭据、SSH 私钥、账单附件与 Tailscale Auth Key，使用 PBKDF2-SHA256 + AES-256-GCM 加密。
+          </DialogDescription>
+        </DialogHeader>
 
-        {/* Tabs */}
-        <div className="flex border-b border-white/[0.08] px-6 pt-3">
-          <button
-            type="button"
-            onClick={() => {
-              setTab('export');
-              setError('');
-              setExportDone(false);
-            }}
-            className={`border-b-2 px-4 pb-2.5 text-xs font-medium transition ${
-              tab === 'export'
-                ? 'border-emerald-400 text-emerald-300'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            本地加密导出
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('import');
-              setError('');
-              setImportSummary(null);
-            }}
-            className={`border-b-2 px-4 pb-2.5 text-xs font-medium transition ${
-              tab === 'import'
-                ? 'border-sky-400 text-sky-300'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            本地解密恢复
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('webdav');
-              setError('');
-              setDavNotice('');
-            }}
-            className={`inline-flex items-center gap-1.5 border-b-2 px-4 pb-2.5 text-xs font-medium transition ${
-              tab === 'webdav'
-                ? 'border-violet-400 text-violet-300'
-                : 'border-transparent text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <Cloud className="h-3.5 w-3.5" />
-            云盘同步 (WebDAV)
-          </button>
-        </div>
+        <Tabs
+          value={tab}
+          onValueChange={(v) => {
+            setTab(v as Tab);
+            setError('');
+          }}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <TabsList className="px-5">
+            <TabsTrigger value="export">
+              <Download /> 导出
+            </TabsTrigger>
+            <TabsTrigger value="import">
+              <Upload /> 恢复
+            </TabsTrigger>
+            <TabsTrigger value="webdav">
+              <Cloud /> WebDAV 同步
+            </TabsTrigger>
+          </TabsList>
 
-        <div className="flex-1 overflow-y-auto p-6">
-          {error && (
-            <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-300">
-              {error}
-            </div>
-          )}
-
-          {tab === 'export' ? (
-            <form onSubmit={handleExport} className="space-y-4">
-              <div className="rounded-xl border border-white/[0.08] bg-[#0b0b0e] p-3.5 text-[11px] leading-relaxed text-zinc-400">
-                导出的 <code className="text-zinc-200">.vpscoop</code>{' '}
-                文件包含所有主机的登录凭据、SSH 私钥、Invoice 附件与 Tailscale Auth Key，均使用你输入的密钥（PBKDF2-SHA256 + AES-256-GCM）加密。
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                  设置加密密钥 (Passphrase) *
-                </label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-                  <input
+          {/* ---------- Export ---------- */}
+          <TabsContent value="export" asChild>
+            <form onSubmit={handleExport} className="flex min-h-0 flex-1 flex-col">
+              <DialogBody className="grid gap-4">
+                {error && <Callout tone="danger">{error}</Callout>}
+                <Field label="加密密钥" required hint="恢复时需要同一个密钥，丢失后无法找回。">
+                  <Input
                     type="password"
+                    icon={<Lock />}
                     required
+                    autoFocus
                     value={passphrase}
                     onChange={(e) => setPassphrase(e.target.value)}
-                    placeholder="输入一个强密码用于加密备份"
-                    className={`${inputCls} pl-8`}
+                    placeholder="至少 12 位的强密码"
                   />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                  确认加密密钥 *
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={confirmPass}
-                  onChange={(e) => setConfirmPass(e.target.value)}
-                  placeholder="再次输入密钥"
-                  className={inputCls}
-                />
-              </div>
-
-              {exportDone && (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>加密备份文件已生成并开始下载，请妥善保管密钥！</span>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-lg border border-white/[0.08] px-4 py-2 text-xs text-zinc-300 hover:bg-white/[0.05]"
-                >
-                  关闭
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {busy ? '正在加密导出...' : '加密导出全量备份'}
-                </button>
-              </div>
-            </form>
-          ) : tab === 'import' ? (
-            <form onSubmit={handleImport} className="space-y-4">
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                  选择加密备份文件 (.vpscoop) *
-                </label>
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/[0.15] bg-[#0b0b0e] px-4 py-5 text-xs text-zinc-300 transition hover:border-sky-400/50 hover:bg-sky-500/5">
-                  <Upload className="h-4 w-4 text-sky-400" />
-                  <span className="truncate">
-                    {fileName || '点击选择 .vpscoop 备份文件'}
-                  </span>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    accept=".vpscoop,.json"
-                    className="hidden"
-                    onChange={(e) => handleFilePick(e.target.files?.[0])}
-                  />
-                </label>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-                  解密密钥 (Passphrase) *
-                </label>
-                <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
-                  <input
+                </Field>
+                <Field label="确认密钥" required error={mismatch ? '两次输入不一致' : undefined}>
+                  <Input
                     type="password"
                     required
-                    value={passphrase}
-                    onChange={(e) => setPassphrase(e.target.value)}
-                    placeholder="输入导出时设置的密钥"
-                    className={`${inputCls} pl-8`}
+                    aria-invalid={mismatch || undefined}
+                    value={confirmPass}
+                    onChange={(e) => setConfirmPass(e.target.value)}
                   />
-                </div>
-              </div>
-
-              {importSummary && (
-                <div className="space-y-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300">
-                  <div className="flex items-center gap-2 font-semibold">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>解密恢复完成</span>
-                  </div>
-                  <div className="text-[11px] opacity-90">
-                    主机：导入 {importSummary.hostsImported} 台（跳过重复 {importSummary.hostsSkipped} 台）
-                    · 密钥：导入 {importSummary.keysImported} 个（跳过 {importSummary.keysSkipped} 个）
-                    · Invoice：恢复 {importSummary.invoicesImported} 份
-                  </div>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-lg border border-white/[0.08] px-4 py-2 text-xs text-zinc-300 hover:bg-white/[0.05]"
-                >
-                  关闭
-                </button>
-                <button
+                </Field>
+              </DialogBody>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button variant="ghost">取消</Button>
+                </DialogClose>
+                <Button
                   type="submit"
-                  disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-sky-400 disabled:opacity-50"
+                  variant="primary"
+                  loading={busy === 'export'}
+                  disabled={!passphrase || passphrase !== confirmPass}
                 >
-                  <Upload className="h-3.5 w-3.5" />
-                  {busy ? '正在解密恢复...' : '解密并恢复数据'}
-                </button>
-              </div>
+                  {busy !== 'export' && <Download />}
+                  导出 .vpscoop
+                </Button>
+              </DialogFooter>
             </form>
-          ) : (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-white/[0.08] bg-[#0b0b0e] p-3 text-[11px] leading-relaxed text-zinc-400">
-                支持 <strong className="text-zinc-200">坚果云 (Nutstore)</strong>、
-                <strong className="text-zinc-200">Nextcloud</strong>、
-                <strong className="text-zinc-200">AList（阿里云盘/OneDrive/百度网盘）</strong>、
-                <strong className="text-zinc-200">群晖 NAS</strong> 等所有标准 WebDAV 服务。上传前会在本地完成端到端加密，云盘无法读取明文。
-              </div>
+          </TabsContent>
 
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-400">
-                    WebDAV 目录地址 *
-                  </label>
-                  <input
-                    value={davUrl}
-                    onChange={(e) => setDavUrl(e.target.value)}
-                    placeholder="例如：https://dav.jianguoyun.com/dav/VPSCoop/"
-                    className={`${inputCls} font-mono`}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-400">
-                      WebDAV 用户名
-                    </label>
-                    <input
-                      value={davUser}
-                      onChange={(e) => setDavUser(e.target.value)}
-                      placeholder="邮箱或账号"
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-zinc-400">
-                      应用密码 {hasDavPass ? '（留空保留已保存密码）' : ''}
-                    </label>
-                    <input
-                      type="password"
-                      value={davPass}
-                      onChange={(e) => setDavPass(e.target.value)}
-                      placeholder={hasDavPass ? '••••••••••••' : 'WebDAV 专用密码'}
-                      className={inputCls}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-zinc-400">
-                    端到端加密密钥 {hasDavE2E ? '（留空使用已保存密钥）' : '*'}
-                  </label>
-                  <input
-                    type="password"
-                    value={davE2E}
-                    onChange={(e) => setDavE2E(e.target.value)}
-                    placeholder={
-                      hasDavE2E
-                        ? '••••••••••••（多端需保持一致）'
-                        : '用于加密/解密云盘上的 .vpscoop 文件'
-                    }
-                    className={inputCls}
-                  />
-                </div>
-              </div>
-
-              {davNotice && (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{davNotice}</span>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleSaveWebDAV}
-                    className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/[0.08] disabled:opacity-50"
-                  >
-                    保存配置
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleTestAndListWebDAV}
-                    className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/[0.08] disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 text-sky-400 ${busy ? 'animate-spin' : ''}`} />
-                    连接并刷新列表
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => handlePullWebDAV('vpscoop-latest.vpscoop')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
-                  >
-                    <CloudDownload className="h-3.5 w-3.5" />
-                    拉取最新恢复
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handlePushWebDAV}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50"
-                  >
-                    <CloudUpload className="h-3.5 w-3.5" />
-                    立即加密同步
-                  </button>
-                </div>
-              </div>
-
-              {davFiles.length > 0 && (
-                <div className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#0b0b0e]">
-                  {davFiles.map((f) => (
-                    <div
-                      key={f.name}
-                      className="flex items-center justify-between px-3.5 py-2.5 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate font-mono text-zinc-200">{f.name}</div>
-                        <div className="text-[10px] text-zinc-500">
-                          {formatBytes(f.size)}
-                          {f.lastModified ? ` · ${f.lastModified}` : ''}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handlePullWebDAV(f.name)}
-                        className="shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-sky-300 hover:bg-white/[0.08]"
-                      >
-                        从此快照恢复
-                      </button>
+          {/* ---------- Import ---------- */}
+          <TabsContent value="import" asChild>
+            <form onSubmit={handleImport} className="flex min-h-0 flex-1 flex-col">
+              <DialogBody className="grid gap-4">
+                {error && <Callout tone="danger">{error}</Callout>}
+                <Field label="备份文件" required>
+                  <label className="flex h-16 cursor-pointer items-center gap-3 rounded-md border border-dashed border-border-strong bg-field px-3 transition-colors hover:border-fg-subtle hover:bg-hover">
+                    <FileLock2 className="size-4 shrink-0 text-fg-subtle" />
+                    <div className="min-w-0 text-[13px]">
+                      {fileName ? (
+                        <div className="truncate font-mono text-fg">{fileName}</div>
+                      ) : (
+                        <>
+                          <div className="text-fg">选择 .vpscoop 文件</div>
+                          <div className="text-xs text-fg-subtle">内容在本地解密，不会上传</div>
+                        </>
+                      )}
                     </div>
-                  ))}
+                    <input
+                      type="file"
+                      accept=".vpscoop,.json"
+                      className="sr-only"
+                      onChange={(e) => handleFilePick(e.target.files?.[0])}
+                    />
+                  </label>
+                </Field>
+                <Field label="解密密钥" required>
+                  <Input
+                    type="password"
+                    icon={<Lock />}
+                    required
+                    value={passphrase}
+                    onChange={(e) => setPassphrase(e.target.value)}
+                    placeholder="导出时设置的密钥"
+                  />
+                </Field>
+                {importSummary && (
+                  <Callout tone="success" title="恢复完成">
+                    {summaryText(importSummary)}
+                  </Callout>
+                )}
+              </DialogBody>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button variant="ghost">{importSummary ? '完成' : '取消'}</Button>
+                </DialogClose>
+                <Button type="submit" variant="primary" loading={busy === 'import'} disabled={!fileContent || !passphrase}>
+                  {busy !== 'import' && <Upload />}
+                  解密并恢复
+                </Button>
+              </DialogFooter>
+            </form>
+          </TabsContent>
+
+          {/* ---------- WebDAV ---------- */}
+          <TabsContent value="webdav" className="flex min-h-0 flex-1 flex-col">
+            <DialogBody className="grid gap-4">
+              {error && <Callout tone="danger">{error}</Callout>}
+              <Field label="目录地址" required hint="坚果云、Nextcloud、AList、群晖等标准 WebDAV 均可。上传前在本地端到端加密。">
+                <Input
+                  className="font-mono"
+                  value={davUrl}
+                  onChange={(e) => setDavUrl(e.target.value)}
+                  placeholder="https://dav.jianguoyun.com/dav/VPSCoop/"
+                />
+              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="用户名">
+                  <Input value={davUser} onChange={(e) => setDavUser(e.target.value)} placeholder="邮箱或账号" />
+                </Field>
+                <Field label="应用密码" hint={hasDavPass ? '已保存，留空则不修改' : undefined}>
+                  <Input
+                    type="password"
+                    value={davPass}
+                    onChange={(e) => setDavPass(e.target.value)}
+                    placeholder={hasDavPass ? '••••••••' : ''}
+                  />
+                </Field>
+              </div>
+              <Field
+                label="端到端加密密钥"
+                required={!hasDavE2E}
+                hint={hasDavE2E ? '已保存，留空则不修改。多台设备需一致。' : '多台设备需使用同一个密钥。'}
+              >
+                <Input
+                  type="password"
+                  icon={<Lock />}
+                  value={davE2E}
+                  onChange={(e) => setDavE2E(e.target.value)}
+                  placeholder={hasDavE2E ? '••••••••' : ''}
+                />
+              </Field>
+
+              <div className="grid gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-fg-secondary">云端快照</span>
+                  <Button size="sm" variant="ghost" onClick={handleTestAndListWebDAV} disabled={!!busy}>
+                    <RefreshCw className={busy === 'test' ? 'animate-spin' : ''} />
+                    连接并刷新
+                  </Button>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+                <div className="overflow-hidden rounded-md border border-border">
+                  {davFiles.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-xs text-fg-subtle">
+                      尚未加载。填好配置后点「连接并刷新」。
+                    </div>
+                  ) : (
+                    <table className="w-full text-xs">
+                      <tbody className="divide-y divide-border">
+                        {davFiles.map((f) => (
+                          <tr key={f.name} className="group hover:bg-hover">
+                            <td className="max-w-0 py-1.5 pl-3">
+                              <div className="truncate font-mono text-fg" title={f.name}>{f.name}</div>
+                              <div className="tabular-nums text-fg-subtle">
+                                {formatBytes(f.size)}
+                                {f.lastModified ? ` · ${f.lastModified}` : ''}
+                              </div>
+                            </td>
+                            <td className="w-16 py-1 pr-1.5 text-right">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                                disabled={!!busy}
+                                onClick={() => handlePullWebDAV(f.name)}
+                              >
+                                恢复
+                              </Button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </DialogBody>
+            <DialogFooter className="justify-between">
+              <Button variant="ghost" onClick={handleSaveWebDAV} loading={busy === 'save'} disabled={!!busy}>
+                仅保存配置
+              </Button>
+              <div className="flex gap-2">
+                <Button
+                  onClick={() => handlePullWebDAV('vpscoop-latest.vpscoop')}
+                  loading={busy === 'pull'}
+                  disabled={!!busy}
+                >
+                  {busy !== 'pull' && <CloudDownload />}
+                  拉取最新
+                </Button>
+                <Button variant="primary" onClick={handlePushWebDAV} loading={busy === 'push'} disabled={!!busy}>
+                  {busy !== 'push' && <CloudUpload />}
+                  加密上传
+                </Button>
+              </div>
+            </DialogFooter>
+          </TabsContent>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
   );
 };

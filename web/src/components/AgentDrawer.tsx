@@ -1,23 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import {
-  Bot,
-  Brain,
-  ChevronDown,
-  ChevronRight,
-  ImagePlus,
-  Loader2,
-  Plus,
-  Send,
-  Sparkles,
-  Square,
-  Trash2,
-  Wrench,
-  X,
-} from 'lucide-react';
+import { ArrowUp, Brain, Check, ChevronRight, CornerDownLeft, ImagePlus, Loader2, Plus, Sparkles, Square, Wrench, X } from 'lucide-react';
 import { api } from '../api';
 import type { Host } from '../types';
+import { Button } from '@/components/ui/button';
+import { Callout } from '@/components/ui/callout';
+import { Badge, modKey } from '@/components/ops';
+import { cn } from '@/lib/cn';
+import { AgentMarkdown } from './workspace/AgentMarkdown';
+import { Select as NativeSelect } from '@/components/ui/select';
 
 interface AgentDrawerProps {
   open: boolean;
@@ -637,437 +627,260 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
 
   if (!open) return null;
 
+  const expandedThinkingFor = (m: ChatMessage) => expandedThinking[m.id] ?? Boolean(m.streaming && !m.text);
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[2px]">
-      <div className="fixed inset-0" onClick={onClose} />
-      <aside
-        className="relative z-10 flex h-full w-full max-w-[520px] flex-col border-l border-white/[0.08] bg-[#0e0e11] text-zinc-100 shadow-2xl"
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={async (e) => {
-          e.preventDefault();
-          setDragOver(false);
-          if (e.dataTransfer.files?.length) {
-            await handleAddFiles(e.dataTransfer.files);
-          }
-        }}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-violet-500/15 text-violet-400">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-zinc-100">AI 运维助理</h2>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                    connected
-                      ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-zinc-800 text-zinc-400'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      connected ? 'bg-emerald-400' : 'bg-zinc-500'
-                    }`}
-                  />
-                  {connected ? 'pi RPC 已连接' : '未连接'}
-                </span>
-              </div>
-              <p className="text-[11px] text-zinc-500">
-                已托管 {hosts.length} 台 VPS · 支持自然语言整理与截图/账单识别
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => sendRPC({ type: 'new_session' })}
-              disabled={!connected || isStreaming}
-              className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-xs text-zinc-300 transition hover:bg-white/[0.08] disabled:opacity-40"
-              title="开启新会话"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              新会话
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-white/[0.06] hover:text-zinc-200"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+    <aside
+      className="relative flex w-[400px] shrink-0 flex-col border-l border-border bg-surface max-md:w-full"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+      }}
+      onDrop={async (e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (e.dataTransfer.files?.length) await handleAddFiles(e.dataTransfer.files);
+      }}
+    >
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
+        <Sparkles className="size-3.5 text-fg-muted" />
+        <span className="text-[13px] font-medium">运维助手</span>
+        <Badge tone={connected ? 'success' : 'outline'}>
+          <span className={cn('size-1.5 rounded-full', connected ? 'bg-success' : 'bg-fg-subtle')} />
+          {connected ? '已连接' : '未连接'}
+        </Badge>
+        <div className="ml-auto flex items-center gap-0.5">
+          <Button
+            size="sm"
+            variant="ghost"
+            title="开启新会话（清空当前对话）"
+            onClick={() => sendRPC({ type: 'new_session' })}
+            disabled={!connected || isStreaming}
+          >
+            <Plus /> 新会话
+          </Button>
+          <Button size="icon" variant="ghost" title="关闭" onClick={onClose}>
+            <X />
+          </Button>
         </div>
+      </div>
 
-        {/* Model Bar */}
-        {connected && models.length > 0 && (
-          <div className="flex items-center justify-between border-b border-white/[0.06] bg-[#09090b] px-4 py-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="text-zinc-500">模型:</span>
-              <select
-                value={currentModel ? `${currentModel.provider}/${currentModel.id}` : ''}
-                onChange={(e) => {
-                  const [provider, ...rest] = e.target.value.split('/');
-                  const modelId = rest.join('/');
-                  if (provider && modelId) {
-                    sendRPC({ type: 'set_model', provider, modelId });
-                  }
-                }}
-                className="max-w-[260px] rounded-md border border-white/[0.08] bg-zinc-900/80 px-2 py-1 text-xs text-zinc-200 outline-none focus:border-violet-500/50"
-              >
-                {models.map((m) => {
-                  const hasImg = m.input?.includes('image');
-                  return (
-                    <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
-                      {m.provider}/{m.name || m.id} {hasImg ? '🖼️' : ''}
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-            {attachments.length > 0 && !supportsImage && (
-              <span className="text-[11px] text-amber-400">
-                当前模型不支持识图，建议切换带 🖼️ 的模型
-              </span>
-            )}
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
+        {connected && models.length > 0 ? (
+          <NativeSelect
+            aria-label="模型"
+            className="min-w-0 flex-1 [&_select]:h-7 [&_select]:text-xs"
+            value={currentModel ? `${currentModel.provider}/${currentModel.id}` : ''}
+            onChange={(e) => {
+              const [provider, ...rest] = e.target.value.split('/');
+              const modelId = rest.join('/');
+              if (provider && modelId) sendRPC({ type: 'set_model', provider, modelId });
+            }}
+          >
+            {!currentModel && <option value="">选择模型</option>}
+            {models.map((m) => (
+              <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
+                {m.provider}/{m.name || m.id}
+                {m.input?.includes('image') ? '  · 识图' : ''}
+              </option>
+            ))}
+          </NativeSelect>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-fg-subtle">{currentModel ? `${currentModel.provider}/${currentModel.name || currentModel.id}` : '模型未就绪'}</span>
+        )}
+        <span className="shrink-0 text-fg-subtle" title="助手可读取并修改这些主机">
+          已托管 <span className="tabular-nums text-fg-muted">{hosts.length}</span> 台
+        </span>
+      </div>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-[13px]">
+        {statusLoading && (
+          <div className="flex items-center gap-2 text-xs text-fg-subtle">
+            <Loader2 className="size-3.5 animate-spin" /> 正在检查 pi 运行环境…
           </div>
         )}
 
-        {/* Messages */}
-        <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto p-4">
-          {statusLoading && (
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              正在检查 pi 运行环境...
-            </div>
-          )}
+        {agentAvailable === false && (
+          <Callout tone="warning" title="未检测到 pi CLI">
+            <p className="break-words">{agentError}</p>
+            <p className="mt-1 text-fg-muted">
+              请确认宿主机已安装 <code className="font-mono">pi</code> 并位于 PATH 或{' '}
+              <code className="font-mono">~/.local/bin/pi</code>，也可用环境变量{' '}
+              <code className="font-mono">VPSCOOP_PI_BIN</code> 指定路径。
+            </p>
+          </Callout>
+        )}
 
-          {agentAvailable === false && (
-            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-              <div className="font-medium">未检测到 pi CLI</div>
-              <p className="mt-1 text-amber-200/80">{agentError}</p>
-              <p className="mt-1 text-zinc-400">
-                请确认宿主机已安装 `pi` 并位于 PATH 或 `~/.local/bin/pi`（也可通过环境变量
-                `VPSCOOP_PI_BIN` 指定路径）。
+        {agentError && agentAvailable !== false && (
+          <Callout tone="danger">
+            <span className="whitespace-pre-wrap break-words">{agentError}</span>
+          </Callout>
+        )}
+
+        {agentAvailable && !connected && !agentError && !statusLoading && (
+          <div className="flex items-center gap-2 text-xs text-fg-subtle">
+            <Loader2 className="size-3.5 animate-spin" /> 正在连接助手…
+          </div>
+        )}
+
+        {messages.length === 0 && agentAvailable !== false && !statusLoading && (
+          <div className="grid gap-4 pt-2">
+            <div>
+              <div className="text-[13px] font-medium text-fg">有什么可以帮你？</div>
+              <p className="mt-1 text-xs leading-relaxed text-fg-muted">
+                用自然语言整理主机分组和标签、排查到期账单，或直接<span className="text-fg-secondary">粘贴 / 拖入服务商截图</span>
+                ，我会提取价格与到期时间并更新主机记录。
               </p>
             </div>
-          )}
-
-          {agentError && agentAvailable !== false && (
-            <div className="whitespace-pre-wrap break-words rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-              {agentError}
+            <div className="grid gap-1.5">
+              <div className="text-[11px] font-medium text-fg-subtle">快捷指令</div>
+              {QUICK_PROMPTS.map((q) => (
+                <button
+                  key={q.label}
+                  type="button"
+                  disabled={!connected || isStreaming}
+                  onClick={() => handleSend(q.prompt)}
+                  title={q.prompt}
+                  className="flex items-center gap-2 rounded-md border border-border px-3 py-2 text-left text-xs text-fg-secondary transition-colors hover:border-border-strong hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-50"
+                >
+                  <CornerDownLeft className="size-3 shrink-0 text-fg-subtle" />
+                  {q.label}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
+        )}
 
-          {messages.length === 0 && agentAvailable !== false && !statusLoading && (
-            <div className="space-y-4 pt-6">
-              <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-4">
-                <div className="flex items-center gap-2 text-sm font-medium text-zinc-200">
-                  <Bot className="h-4 w-4 text-violet-400" />
-                  你好，我是你的 VPSCoop 运维助理
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                  你可以直接用自然语言让我整理主机分组/标签、排查到期账单，或者直接
-                  <strong className="text-zinc-200">粘贴 / 拖入服务商截图</strong>
-                  ，我会自动提取价格与到期时间并更新主机记录。
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[11px] font-medium text-zinc-500">快捷指令</div>
-                {QUICK_PROMPTS.map((q) => (
+        {messages.map((m) =>
+          m.role === 'user' ? (
+            <div key={m.id} className="ml-8 rounded-lg bg-active px-3 py-2">
+              <MessageImages images={m.images} />
+              <div className="whitespace-pre-wrap break-words">{m.text}</div>
+            </div>
+          ) : (
+            <div key={m.id} className="grid gap-2">
+              <MessageImages images={m.images} />
+              {m.thinking && (
+                <div className="rounded-md border border-border text-xs">
                   <button
-                    key={q.label}
                     type="button"
-                    disabled={!connected || isStreaming}
-                    onClick={() => handleSend(q.prompt)}
-                    className="block w-full rounded-xl border border-white/[0.08] bg-white/[0.02] px-3 py-2.5 text-left text-xs text-zinc-300 transition hover:border-violet-500/30 hover:bg-violet-500/10 disabled:opacity-40"
+                    onClick={() => setExpandedThinking((prev) => ({ ...prev, [m.id]: !expandedThinkingFor(m) }))}
+                    className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-fg-muted hover:text-fg"
                   >
-                    {q.label}
+                    {m.streaming && !m.text ? <Loader2 className="size-3 animate-spin" /> : <Brain className="size-3 text-fg-subtle" />}
+                    <span>思考过程</span>
+                    <ChevronRight className={cn('ml-auto size-3 text-fg-subtle transition-transform', expandedThinkingFor(m) && 'rotate-90')} />
                   </button>
-                ))}
-              </div>
-            </div>
-          )}
+                  {expandedThinkingFor(m) && (
+                    <div className="max-h-48 overflow-y-auto border-t border-border px-2.5 py-2 whitespace-pre-wrap break-words leading-relaxed text-fg-muted">
+                      {m.thinking}
+                    </div>
+                  )}
+                </div>
+              )}
 
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
-            >
-              <div
-                className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed ${
-                  m.role === 'user'
-                    ? 'bg-violet-600/25 text-zinc-100 border border-violet-500/30'
-                    : 'bg-[#16161b] text-zinc-200 border border-white/[0.08] w-full'
-                }`}
-              >
-                {m.images && m.images.length > 0 && (
-                  <div className="mb-2 flex flex-wrap gap-2">
-                    {m.images.map((img, idx) => (
-                      <img
-                        key={idx}
-                        src={`data:${img.mimeType};base64,${img.data}`}
-                        alt="attachment"
-                        className="max-h-40 rounded-lg border border-white/10 object-contain"
-                      />
-                    ))}
-                  </div>
-                )}
-
-                {m.thinking && (
-                  <div className="mb-2 rounded-lg border border-violet-500/20 bg-violet-500/[0.06] text-[11px]">
+              {m.toolCalls?.map((tc) => {
+                const isOpen = Boolean(expandedTools[tc.id]);
+                const summary = summarizeArgs(tc.args);
+                return (
+                  <div key={tc.id} className="rounded-md border border-border text-xs">
                     <button
                       type="button"
-                      onClick={() =>
-                        setExpandedThinking((prev) => ({
-                          ...prev,
-                          [m.id]: !(prev[m.id] ?? Boolean(m.streaming && !m.text)),
-                        }))
-                      }
-                      className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-violet-300/90"
+                      onClick={() => setExpandedTools((prev) => ({ ...prev, [tc.id]: !prev[tc.id] }))}
+                      className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-hover"
+                      title={isOpen ? '收起' : '查看参数与结果'}
                     >
-                      <span className="flex items-center gap-1.5 font-medium">
-                        {m.streaming && !m.text ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-violet-400" />
+                      <Wrench className="size-3 shrink-0 text-fg-subtle" />
+                      <span className="shrink-0 font-mono text-fg-secondary">{tc.name}</span>
+                      {summary && <span className="min-w-0 truncate font-mono text-fg-subtle">{summary}</span>}
+                      <span className="ml-auto shrink-0">
+                        {tc.status === 'running' ? (
+                          <Loader2 className="size-3 animate-spin text-fg-muted" aria-label="执行中" />
+                        ) : tc.status === 'error' ? (
+                          <span className="text-danger">失败</span>
                         ) : (
-                          <Brain className="h-3 w-3 text-violet-400" />
+                          <Check className="size-3 text-success" aria-label="完成" />
                         )}
-                        思考过程
                       </span>
-                      {(expandedThinking[m.id] ?? Boolean(m.streaming && !m.text)) ? (
-                        <ChevronDown className="h-3 w-3 text-violet-400/70" />
-                      ) : (
-                        <ChevronRight className="h-3 w-3 text-violet-400/70" />
-                      )}
                     </button>
-                    {(expandedThinking[m.id] ?? Boolean(m.streaming && !m.text)) && (
-                      <div className="max-h-48 overflow-y-auto border-t border-violet-500/15 px-2.5 py-2 whitespace-pre-wrap break-words text-[11px] leading-relaxed text-zinc-400">
-                        {m.thinking}
+                    {isOpen && (
+                      <div className="grid gap-2 border-t border-border px-2.5 py-2 font-mono text-[11px]">
+                        {tc.args !== undefined && (
+                          <div>
+                            <div className="mb-0.5 font-sans text-fg-subtle">参数</div>
+                            <pre className="whitespace-pre-wrap break-all text-fg-muted">{JSON.stringify(tc.args, null, 2)}</pre>
+                          </div>
+                        )}
+                        {tc.resultText && (
+                          <div>
+                            <div className="mb-0.5 font-sans text-fg-subtle">{tc.status === 'error' ? '错误' : '结果'}</div>
+                            <pre className={cn('max-h-48 overflow-y-auto whitespace-pre-wrap break-all', tc.status === 'error' ? 'text-danger' : 'text-fg-secondary')}>
+                              {tc.resultText}
+                            </pre>
+                          </div>
+                        )}
+                        {tc.status === 'running' && !tc.resultText && <div className="font-sans text-fg-subtle">执行中…</div>}
                       </div>
                     )}
                   </div>
-                )}
+                );
+              })}
 
-                {m.toolCalls && m.toolCalls.length > 0 && (
-                  <div className="mb-2 space-y-1.5">
-                    {m.toolCalls.map((tc) => {
-                      const isExp = Boolean(expandedTools[tc.id]);
-                      return (
-                        <div
-                          key={tc.id}
-                          className="rounded-lg border border-white/[0.08] bg-zinc-950/60 text-[11px]"
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedTools((prev) => ({ ...prev, [tc.id]: !prev[tc.id] }))
-                            }
-                            className="flex w-full items-center justify-between px-2.5 py-1.5 text-left"
-                          >
-                            <span className="flex items-center gap-1.5 font-mono text-zinc-300">
-                              {tc.status === 'running' ? (
-                                <Loader2 className="h-3 w-3 animate-spin text-violet-400" />
-                              ) : (
-                                <Wrench
-                                  className={`h-3 w-3 ${
-                                    tc.status === 'error' ? 'text-red-400' : 'text-emerald-400'
-                                  }`}
-                                />
-                              )}
-                              <span>{tc.name}</span>
-                              <span
-                                className={`rounded px-1.5 py-0.5 font-sans text-[10px] ${
-                                  tc.status === 'running'
-                                    ? 'bg-violet-500/15 text-violet-300'
-                                    : tc.status === 'error'
-                                      ? 'bg-red-500/15 text-red-300'
-                                      : 'bg-emerald-500/15 text-emerald-300'
-                                }`}
-                              >
-                                {tc.status === 'running'
-                                  ? '执行中'
-                                  : tc.status === 'error'
-                                    ? '失败'
-                                    : '完成'}
-                              </span>
-                            </span>
-                            {isExp ? (
-                              <ChevronDown className="h-3 w-3 text-zinc-500" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3 text-zinc-500" />
-                            )}
-                          </button>
-                          {isExp && (
-                            <div className="border-t border-white/[0.06] px-2.5 py-2 font-mono text-[10px] text-zinc-400">
-                              {tc.args && (
-                                <div className="mb-1.5 whitespace-pre-wrap break-all">
-                                  参数: {JSON.stringify(tc.args, null, 2)}
-                                </div>
-                              )}
-                              {tc.resultText && (
-                                <div className="max-h-48 overflow-y-auto whitespace-pre-wrap break-all text-zinc-300">
-                                  {tc.resultText}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+              {m.text && <AgentMarkdown text={m.text} />}
 
-                {m.text &&
-                  (m.role === 'assistant' ? (
-                    <div className="agent-markdown space-y-2 break-words text-xs leading-relaxed text-zinc-200">
-                      <ReactMarkdown
-                        remarkPlugins={[remarkGfm]}
-                        components={{
-                          h1: ({ children }) => (
-                            <h1 className="mt-3 mb-1.5 text-sm font-semibold text-zinc-100">
-                              {children}
-                            </h1>
-                          ),
-                          h2: ({ children }) => (
-                            <h2 className="mt-2.5 mb-1 text-[13px] font-semibold text-zinc-100">
-                              {children}
-                            </h2>
-                          ),
-                          h3: ({ children }) => (
-                            <h3 className="mt-2 mb-1 text-xs font-semibold text-zinc-200">
-                              {children}
-                            </h3>
-                          ),
-                          p: ({ children }) => <p className="my-1 leading-relaxed">{children}</p>,
-                          ul: ({ children }) => (
-                            <ul className="my-1 list-disc space-y-0.5 pl-4">{children}</ul>
-                          ),
-                          ol: ({ children }) => (
-                            <ol className="my-1 list-decimal space-y-0.5 pl-4">{children}</ol>
-                          ),
-                          li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-                          blockquote: ({ children }) => (
-                            <blockquote className="my-1.5 border-l-2 border-violet-500/40 pl-2.5 text-zinc-400">
-                              {children}
-                            </blockquote>
-                          ),
-                          hr: () => <hr className="my-2 border-white/[0.08]" />,
-                          a: ({ href, children }) => (
-                            <a
-                              href={href}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-violet-400 underline hover:text-violet-300"
-                            >
-                              {children}
-                            </a>
-                          ),
-                          code: ({ className, children, ...props }) => {
-                            const isBlock = Boolean(className?.includes('language-'));
-                            if (isBlock) {
-                              return (
-                                <code className="font-mono text-[11px] text-zinc-200" {...props}>
-                                  {children}
-                                </code>
-                              );
-                            }
-                            return (
-                              <code
-                                className="rounded bg-white/[0.08] px-1 py-0.5 font-mono text-[11px] text-violet-300"
-                                {...props}
-                              >
-                                {children}
-                              </code>
-                            );
-                          },
-                          pre: ({ children }) => (
-                            <pre className="my-1.5 overflow-x-auto rounded-lg border border-white/[0.08] bg-zinc-950/60 p-2.5 font-mono text-[11px] leading-snug">
-                              {children}
-                            </pre>
-                          ),
-                          table: ({ children }) => (
-                            <div className="my-2 overflow-x-auto rounded-lg border border-white/[0.08]">
-                              <table className="w-full border-collapse text-left text-[11px]">
-                                {children}
-                              </table>
-                            </div>
-                          ),
-                          thead: ({ children }) => (
-                            <thead className="bg-white/[0.04] text-zinc-300">{children}</thead>
-                          ),
-                          th: ({ children }) => (
-                            <th className="border-b border-white/[0.08] px-2.5 py-1.5 font-medium">
-                              {children}
-                            </th>
-                          ),
-                          td: ({ children }) => (
-                            <td className="border-t border-white/[0.06] px-2.5 py-1.5 text-zinc-300">
-                              {children}
-                            </td>
-                          ),
-                        }}
-                      >
-                        {m.text}
-                      </ReactMarkdown>
-                    </div>
-                  ) : (
-                    <div className="whitespace-pre-wrap break-words">{m.text}</div>
-                  ))}
-
-                {m.streaming && !m.text && (!m.toolCalls || m.toolCalls.length === 0) && (
-                  <span className="inline-flex items-center gap-1.5 text-zinc-400">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    思考中...
-                  </span>
-                )}
-              </div>
+              {m.streaming && !m.text && !m.thinking && (!m.toolCalls || m.toolCalls.length === 0) && (
+                <span className="inline-flex items-center gap-1.5 text-xs text-fg-subtle">
+                  <Loader2 className="size-3 animate-spin" /> 思考中…
+                </span>
+              )}
             </div>
-          ))}
-        </div>
-
-        {/* Drag overlay hint */}
-        {dragOver && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-violet-500/10 backdrop-blur-[1px]">
-            <div className="rounded-xl border border-violet-400/50 bg-[#0e0e11] px-4 py-3 text-xs font-medium text-violet-300">
-              松开以添加截图 / Invoice 图片
-            </div>
-          </div>
+          ),
         )}
+      </div>
 
-        {/* Composer */}
-        <div className="border-t border-white/[0.08] bg-[#09090b] p-3">
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-2 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-ring bg-app/80 text-sm text-fg">
+          松开添加截图 / Invoice 图片
+        </div>
+      )}
+
+      <div className="shrink-0 border-t border-border p-3">
+        <div className="rounded-lg border border-border bg-field focus-within:border-ring">
           {attachments.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2 px-3 pt-2.5">
               {attachments.map((att) => (
                 <div key={att.id} className="group relative">
-                  <img
-                    src={att.previewUrl}
-                    alt={att.name}
-                    className="h-14 w-14 rounded-lg border border-white/15 object-cover"
-                  />
+                  <img src={att.previewUrl} alt={att.name} title={att.name} className="size-12 rounded-md border border-border object-cover" />
                   <button
                     type="button"
-                    onClick={() =>
-                      setAttachments((prev) => prev.filter((x) => x.id !== att.id))
-                    }
-                    className="absolute -right-1.5 -top-1.5 rounded-full bg-zinc-900 p-0.5 text-zinc-300 ring-1 ring-white/20 hover:text-red-400"
+                    title="移除"
+                    onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                    className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full border border-border bg-elevated text-fg-muted opacity-0 group-hover:opacity-100 hover:text-danger"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <X className="size-2.5" />
                   </button>
                 </div>
               ))}
             </div>
           )}
-
-          <div className="flex items-end gap-2">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                handleSend();
+              }
+            }}
+            rows={3}
+            placeholder={isStreaming ? '继续输入可插话引导当前回答…' : '问任何关于主机的问题，或粘贴账单截图…'}
+            className="block w-full resize-none bg-transparent px-3 pt-2.5 text-[13px] text-fg outline-none placeholder:text-fg-subtle"
+          />
+          <div className="flex items-center gap-1 px-2 pb-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -1079,53 +892,57 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
                 e.target.value = '';
               }}
             />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-2.5 text-zinc-400 transition hover:bg-white/[0.08] hover:text-zinc-200"
-              title="上传截图（也支持直接 Ctrl+V 粘贴或拖拽）"
-            >
-              <ImagePlus className="h-4 w-4" />
-            </button>
-
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onPaste={handlePaste}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSend();
-                }
-              }}
-              rows={2}
-              placeholder="输入运维指令，或 Ctrl+V 粘贴账单截图（Enter 发送，Shift+Enter 换行）..."
-              className="flex-1 resize-none rounded-xl border border-white/[0.08] bg-zinc-900/80 px-3 py-2 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-violet-500/50"
-            />
-
-            {isStreaming ? (
-              <button
-                type="button"
-                onClick={() => sendRPC({ type: 'abort' })}
-                className="rounded-xl bg-red-500/20 p-2.5 text-red-300 ring-1 ring-red-500/30 transition hover:bg-red-500/30"
-                title="停止生成"
-              >
-                <Square className="h-4 w-4" />
-              </button>
+            <Button size="icon" variant="ghost" title={`上传截图（也可 ${modKey('V')} 粘贴或拖拽）`} onClick={() => fileInputRef.current?.click()}>
+              <ImagePlus />
+            </Button>
+            {attachments.length > 0 && !supportsImage ? (
+              <span className="min-w-0 truncate text-[11px] text-warning" title="当前模型不支持识图，请切换到标有「识图」的模型">
+                当前模型不支持识图
+              </span>
             ) : (
-              <button
-                type="button"
+              <span className="min-w-0 truncate text-[11px] text-fg-subtle">Enter 发送 · Shift+Enter 换行</span>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              {isStreaming && (
+                <Button size="icon" variant="secondary" title="停止生成" onClick={() => sendRPC({ type: 'abort' })}>
+                  <Square className="fill-current" />
+                </Button>
+              )}
+              <Button
+                size="icon"
+                variant="primary"
+                title={isStreaming ? '插话' : '发送'}
                 disabled={!connected || (!input.trim() && attachments.length === 0)}
                 onClick={() => handleSend()}
-                className="rounded-xl bg-violet-600 p-2.5 text-white transition hover:bg-violet-500 disabled:opacity-40"
-                title="发送"
               >
-                <Send className="h-4 w-4" />
-              </button>
-            )}
+                <ArrowUp />
+              </Button>
+            </div>
           </div>
         </div>
-      </aside>
-    </div>
+      </div>
+    </aside>
   );
 };
+
+function MessageImages({ images }: { images?: { data: string; mimeType: string }[] }) {
+  if (!images?.length) return null;
+  return (
+    <div className="mb-2 flex flex-wrap gap-2">
+      {images.map((img, idx) => (
+        <img key={idx} src={`data:${img.mimeType};base64,${img.data}`} alt="附件" className="max-h-40 rounded-md border border-border object-contain" />
+      ))}
+    </div>
+  );
+}
+
+/** One-line preview of tool arguments for the collapsed row (full JSON shows when expanded). */
+function summarizeArgs(args: unknown): string {
+  if (args == null) return '';
+  if (typeof args !== 'object') return String(args);
+  return Object.values(args as Record<string, unknown>)
+    .filter((v) => v !== null && v !== '' && (typeof v !== 'object' || Array.isArray(v)))
+    .map((v) => (Array.isArray(v) ? v.join(',') : String(v)))
+    .join(' · ')
+    .slice(0, 120);
+}
