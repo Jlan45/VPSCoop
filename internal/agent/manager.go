@@ -13,7 +13,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
+
+// ErrNotRunning is returned by SendCommand when pi has exited; callers may restart it.
+var ErrNotRunning = errors.New("agent process is not running")
+
+// A pi that dies this soon after spawn is a startup failure (missing node, bad config).
+const startupGrace = 1200 * time.Millisecond
 
 const opsSystemPrompt = `You are the built-in VPSCoop Operations Assistant (运维助理).
 You manage the user's VPS fleet, billing/invoices, SSH keys, Tailscale mesh, and remote diagnostics exclusively through the vpscoop MCP tools.
@@ -40,6 +47,7 @@ type Status struct {
 type Manager struct {
 	dataDir string
 
+	startMu     sync.Mutex
 	mu          sync.Mutex
 	cmd         *exec.Cmd
 	stdin       io.WriteCloser
@@ -64,6 +72,9 @@ func FindPiBinary() (string, error) {
 		return "", fmt.Errorf("VPSCOOP_PI_BIN not found: %s", custom)
 	}
 	if p, err := exec.LookPath("pi"); err == nil {
+		return p, nil
+	}
+	if p, err := lookPathIn("pi", augmentedPath()); err == nil {
 		return p, nil
 	}
 	home, _ := os.UserHomeDir()
@@ -95,6 +106,8 @@ func (m *Manager) Status() Status {
 
 // EnsureStarted starts the `pi --mode rpc` subprocess if it is not already running.
 func (m *Manager) EnsureStarted(mcpURL, mcpToken string) error {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
 	m.mu.Lock()
 	if m.running {
 		m.mu.Unlock()
@@ -135,7 +148,7 @@ func (m *Manager) EnsureStarted(mcpURL, mcpToken string) error {
 
 	cmd := exec.Command(piPath, args...)
 	cmd.Dir = workspaceDir
-	cmd.Env = append(os.Environ(), "VPSCOOP_MCP_TOKEN="+mcpToken)
+	cmd.Env = append(withPath(os.Environ(), augmentedPath()), "VPSCOOP_MCP_TOKEN="+mcpToken)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -145,33 +158,75 @@ func (m *Manager) EnsureStarted(mcpURL, mcpToken string) error {
 	if err != nil {
 		return fmt.Errorf("pi stdout pipe: %w", err)
 	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("pi stderr pipe: %w", err)
-	}
+	// A Writer (not StderrPipe) so Wait flushes the tail before we report the exit.
+	tail := &tailBuffer{max: 4096}
+	cmd.Stderr = tail
 
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start pi: %w", err)
 	}
 
+	exited := make(chan error, 1)
 	m.mu.Lock()
-	// Double check in case another goroutine started it concurrently.
-	if m.running {
-		m.mu.Unlock()
-		_ = cmd.Process.Kill()
-		return nil
-	}
 	m.cmd = cmd
 	m.stdin = stdin
 	m.running = true
 	m.mu.Unlock()
 
 	go m.readStdout(stdout)
-	go m.readStderr(stderr)
-	go m.waitExit(cmd)
+	go m.waitExit(cmd, tail, exited)
 
+	select {
+	case err := <-exited:
+		return describeExit(err, tail.String())
+	case <-time.After(startupGrace):
+	}
 	log.Printf("[agent] started pi (pid=%d, mcp=%s)", cmd.Process.Pid, mcpURL)
 	return nil
+}
+
+// describeExit turns a pi exit into an actionable message.
+func describeExit(err error, stderr string) error {
+	if err == nil {
+		err = errors.New("exited")
+	}
+	msg := "pi 进程已退出: " + err.Error()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 127 {
+		msg = "pi 启动失败 (exit 127)：找不到 node 或 pi 可执行文件。已自动补全 nvm/volta/fnm/Homebrew 路径仍未找到，" +
+			"可设置环境变量 VPSCOOP_NODE_BIN=/path/to/node 或 VPSCOOP_PI_BIN 后重启 VPSCoop"
+	}
+	if s := strings.TrimSpace(stderr); s != "" {
+		msg += "\n" + s
+	}
+	return errors.New(msg)
+}
+
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+	max int
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	for _, line := range strings.Split(strings.TrimRight(string(p), "\n"), "\n") {
+		if line != "" {
+			log.Printf("[pi] %s", line)
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = append([]byte(nil), t.buf[len(t.buf)-t.max:]...)
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
 }
 
 // Subscribe registers a channel to receive raw JSONL lines emitted by pi.
@@ -202,7 +257,7 @@ func (m *Manager) SendCommand(raw []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.running || m.stdin == nil {
-		return errors.New("agent process is not running")
+		return ErrNotRunning
 	}
 	log.Printf("[agent] -> pi command: %s (%d bytes)", meta.Type, len(line))
 	_, err := m.stdin.Write(line)
@@ -257,15 +312,9 @@ func (m *Manager) readStdout(r io.ReadCloser) {
 	}
 }
 
-func (m *Manager) readStderr(r io.ReadCloser) {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		log.Printf("[pi] %s", scanner.Text())
-	}
-}
-
-func (m *Manager) waitExit(cmd *exec.Cmd) {
+func (m *Manager) waitExit(cmd *exec.Cmd, tail *tailBuffer, exited chan<- error) {
 	err := cmd.Wait()
+	exited <- err
 	m.mu.Lock()
 	wasCurrent := m.cmd == cmd
 	if wasCurrent {
@@ -275,10 +324,11 @@ func (m *Manager) waitExit(cmd *exec.Cmd) {
 	}
 	m.mu.Unlock()
 
-	if wasCurrent && err != nil {
+	if wasCurrent {
+		log.Printf("[agent] pi exited: %v", err)
 		msg, _ := json.Marshal(map[string]any{
 			"type":  "agent_process_exit",
-			"error": err.Error(),
+			"error": describeExit(err, tail.String()).Error(),
 		})
 		m.broadcast(msg)
 	}

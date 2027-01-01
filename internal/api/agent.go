@@ -2,14 +2,17 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 
+	"vpscoop/internal/agent"
 	sshclient "vpscoop/internal/ssh"
 )
 
@@ -23,14 +26,21 @@ func (s *Server) localMCPURL() string {
 	if addr == "" {
 		addr = ":8090"
 	}
-	_, port, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil || port == "" {
-		port = strings.TrimPrefix(addr, ":")
+		host, port = "", strings.TrimPrefix(addr, ":")
 	}
 	if port == "" {
 		port = "8090"
 	}
-	return "http://127.0.0.1:" + port + "/mcp"
+	// A server bound to one specific IP is not reachable via 127.0.0.1.
+	target := "127.0.0.1"
+	if ip := net.ParseIP(host); ip != nil && !ip.IsUnspecified() {
+		target = ip.String()
+	} else if host != "" && ip == nil && host != "localhost" {
+		target = host
+	}
+	return "http://" + net.JoinHostPort(target, port) + "/mcp"
 }
 
 func (s *Server) handleAgentStatus(w http.ResponseWriter, r *http.Request) {
@@ -38,47 +48,63 @@ func (s *Server) handleAgentStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
-	token, err := s.ensureMCPToken()
-	if err != nil || token == "" {
-		writeError(w, http.StatusInternalServerError, "mcp token unavailable")
-		return
-	}
-
-	if err := s.agentMgr.EnsureStarted(s.localMCPURL(), token); err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-		return
-	}
-
 	conn, err := sshclient.Upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
+	var writeMu sync.Mutex
+	write := func(msgType int, data []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		return conn.WriteMessage(msgType, data)
+	}
+	sendErr := func(err error) {
+		msg, _ := json.Marshal(map[string]any{"type": "agent_error", "error": err.Error()})
+		_ = write(websocket.TextMessage, msg)
+	}
+	start := func() error {
+		token, err := s.ensureMCPToken()
+		if err != nil || token == "" {
+			return errors.New("mcp token unavailable")
+		}
+		return s.agentMgr.EnsureStarted(s.localMCPURL(), token)
+	}
+
+	// Subscribe before starting so an instant exit is not missed.
 	subCh, unsub := s.agentMgr.Subscribe()
 	defer unsub()
 
+	if err := start(); err != nil {
+		sendErr(err)
+		_ = write(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "agent start failed"))
+		return
+	}
+
 	readyMsg, _ := json.Marshal(map[string]any{"type": "agent_ready"})
-	_ = conn.WriteMessage(websocket.TextMessage, readyMsg)
+	_ = write(websocket.TextMessage, readyMsg)
 
 	done := make(chan struct{})
+	quit := make(chan struct{})
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
+			case <-quit:
+				return
 			case msg, ok := <-subCh:
 				if !ok {
 					return
 				}
-				_ = conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
+				if err := write(websocket.TextMessage, msg); err != nil {
 					return
 				}
 			case <-ticker.C:
-				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+				if err := write(websocket.PingMessage, nil); err != nil {
 					return
 				}
 			}
@@ -93,13 +119,19 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		if msgType != websocket.TextMessage {
 			continue
 		}
-		if err := s.agentMgr.SendCommand(payload); err != nil {
-			errMsg, _ := json.Marshal(map[string]any{
-				"type":  "agent_error",
-				"error": err.Error(),
-			})
-			_ = conn.WriteMessage(websocket.TextMessage, errMsg)
+		err = s.agentMgr.SendCommand(payload)
+		if errors.Is(err, agent.ErrNotRunning) {
+			// pi died since the last command: restart it (session resumes via --continue).
+			if err = start(); err == nil {
+				readyMsg, _ := json.Marshal(map[string]any{"type": "agent_ready", "restarted": true})
+				_ = write(websocket.TextMessage, readyMsg)
+				err = s.agentMgr.SendCommand(payload)
+			}
+		}
+		if err != nil {
+			sendErr(err)
 		}
 	}
+	close(quit)
 	<-done
 }

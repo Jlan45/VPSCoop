@@ -242,6 +242,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    let retries = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
     const init = async () => {
       setStatusLoading(true);
@@ -267,7 +269,11 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         return;
       }
+      connect();
+    };
 
+    const connect = () => {
+      if (cancelled) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${proto}//${window.location.host}/api/ws/agent`;
       const ws = new WebSocket(wsUrl);
@@ -279,15 +285,20 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
       };
 
       ws.onclose = () => {
-        if (cancelled) return;
+        if (cancelled || wsRef.current !== ws) return;
         setConnected(false);
         setIsStreaming(false);
         wsRef.current = null;
+        // Backend restarts pi on demand, so just keep the socket alive while the drawer is open.
+        if (retries >= 6) return; // persistent start failure: keep the error visible, stop respawning pi
+        const delay = Math.min(1000 * 2 ** retries, 15000);
+        retries += 1;
+        retryTimer = setTimeout(connect, delay);
       };
 
       ws.onerror = () => {
         if (cancelled) return;
-        setAgentError('WebSocket 连接失败');
+        setAgentError((prev) => prev || 'WebSocket 连接失败，正在自动重连...');
       };
 
       ws.onmessage = (ev) => {
@@ -300,6 +311,8 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
         }
 
         if (msg.type === 'agent_ready') {
+          retries = 0;
+          setAgentError('');
           ws.send(JSON.stringify({ type: 'get_state' }));
           ws.send(JSON.stringify({ type: 'get_available_models' }));
           ws.send(JSON.stringify({ type: 'get_messages' }));
@@ -535,6 +548,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
     void init();
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
@@ -747,7 +761,7 @@ export const AgentDrawer: React.FC<AgentDrawerProps> = ({
           )}
 
           {agentError && agentAvailable !== false && (
-            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            <div className="whitespace-pre-wrap break-words rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
               {agentError}
             </div>
           )}
