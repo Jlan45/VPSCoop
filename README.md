@@ -1,33 +1,105 @@
+<div align="center">
+
+<img src="web/public/icons/icon.svg" width="88" alt="VPSCoop" />
+
 # VPSCoop
 
-> 自托管的 VPS 运维控制台：主机库、SSH 终端、文件、监控告警、账单与密钥集中在一处，单个 Go 二进制即可部署，也提供 macOS / Windows / Linux 桌面客户端。
+**自托管的 VPS 运维控制台**
 
-## 核心特性
+主机库 · SSH 终端 · 文件 · 监控告警 · 账单 · 密钥，一个 Go 二进制全部搞定
 
-- **主机总览**：表格与卡片两种视图，按分组折叠，可排序、筛选（在线 / 告警 / 离线 / 30 天内到期）和全文搜索；支持键盘操作（`↑↓` / `j k` 选择、`Enter` 详情、`T` 终端、`F` 文件）。
-- **大屏模式**：全屏展示全部主机的实时负载，异常主机排在最前，适合挂在副屏或机房显示器上。
-- **实时监控与告警**：CPU、内存、磁盘、网络、负载、SSH 延迟、月度流量与配额。服务端模式保存 7 天历史，按阈值、离线和流量配额告警，可推送 Telegram 或 Webhook。未安装探针时通过 SSH 采集，也可一键安装轻量探针 `vpscoop-agent`。
-- **主机详情**：概览、进程（结束 / 强杀）、Docker 容器（日志 / 启停 / 重启）、监听端口与公网暴露、网络出口与三网回程、tmux 会话、账单凭证和设置集中在一个页面。
-- **在线 SSH 终端**：基于 WebSocket + `xterm.js`，支持远程 tmux 会话跨设备恢复、分屏、只读旁观、鼠标滚轮回看与复制，侧栏显示实时指标；拖入文件即可上传到当前目录。
-- **基于 SCP 的文件管理**：原生 `scp -f` / `scp -t` 协议传输，支持目录浏览、拖拽上传、下载、新建文件夹、重命名、删除及在线文本预览 / 编辑。
-- **多 IP / 多入口登录**：单台 VPS 可配置主入口和多个备用入口（IPv4、原生 IPv6、中转线路、DDNS、Tailscale 等）。SSH / SCP / 监控默认在所有入口间自动竞速并记住上次成功的通道，也可锁定单一入口。
-- **账单与到期管理**：记录服务商、地区、配置、价格与计费周期，按币种汇总月度 / 年度支出，提示即将到期主机，可上传 PDF / 图片账单凭证并导出 CSV。
-- **SSH 密钥库**：在线生成 **Ed25519 / ECDSA (P-256/P-384/P-521) / RSA (2048/3072/4096)** 密钥对或导入已有私钥，可自动注入远程主机并验证免密登录。
-- **Tailscale 联动**：一键在远程 VPS 安装并加入 Tailnet（`tailscale up`），自动把 `100.x.y.z` 回填为备用入口。
-- **一键迁移**：导入 Termius 导出的 OpenSSH Config（`~/.ssh/config`）、CSV 或 JSON，自动去重。
-- **命令面板与内置助手**：`Ctrl+K`（macOS 为 `⌘K`）搜索主机、跳转页面和执行操作；`Ctrl+J`（`⌘J`）打开内置运维助手，可诊断主机、执行命令和管理主机库。
-- **主密钥加密与同步**：
-  - 首次启动设置**主密钥（Master Key）**，通过 `PBKDF2-SHA256` 派生 `AES-256-GCM` 密钥，既用于解锁面板也用于加密数据库中的全部敏感凭据。跨设备迁移只需拷贝 `vpscoop.db` 并用同一主密钥解锁。
-  - 支持本地 `.vpscoop` 全量加密导出 / 恢复，以及 **WebDAV 云盘同步**（坚果云、Nextcloud、AList、群晖 NAS 等）。
-- **AI 运维接入（MCP + Skill）**：内置 `./vpscoop mcp` 标准 stdio MCP Server（19 个工具）与 `skills/vpscoop/SKILL.md`。
-- **在线升级**：在「设置 → 版本与升级」检查新版本、查看更新日志并一键升级重启。
-- **浅色 / 深色主题**：默认浅色，可在侧栏底部切换；终端在两种主题下都保持深色。
+[![Release](https://img.shields.io/github/v/release/Jlan45/VPSCoop?style=flat-square&color=18181b)](https://github.com/Jlan45/VPSCoop/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Jlan45/VPSCoop/release.yml?style=flat-square&label=CI)](https://github.com/Jlan45/VPSCoop/actions/workflows/release.yml)
+[![Go](https://img.shields.io/github/go-mod/go-version/Jlan45/VPSCoop?style=flat-square&color=00ADD8)](go.mod)
+![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-52525b?style=flat-square)
+
+[快速开始](#快速开始) · [功能](#功能) · [界面预览](#界面预览) · [桌面客户端](#桌面客户端) · [AI 接入](#ai-接入mcp) · [从源码构建](#从源码构建)
+
+<br />
+
+<img src="docs/screenshots/fleet.webp" alt="主机总览" />
+
+</div>
+
+---
+
+## 快速开始
+
+在 Linux / macOS 服务器上运行（自动下载最新 Release）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Jlan45/VPSCoop/main/scripts/install.sh | bash
+```
+
+Linux（systemd）会安装到 `/usr/local/bin/vpscoop` 并启动 `vpscoop.service`，监听 `http://localhost:8090`，数据保存在 `/var/lib/vpscoop`。打开页面设置主密钥即可开始使用。
+
+> 想在自己电脑上直接用？下载 [桌面客户端](#桌面客户端)。
+
+---
+
+## 功能
+
+<table>
+  <tr><th align="left">特性</th><th align="left">说明</th></tr>
+  <tr><td nowrap>🖥️ <b>主机总览</b></td><td>表格 / 卡片两种视图，按分组折叠，排序、筛选（在线 / 告警 / 离线 / 30 天内到期）、全文搜索，<code>j</code> <code>k</code> <code>Enter</code> <code>T</code> <code>F</code> 键盘直达</td></tr>
+  <tr><td nowrap>📺 <b>大屏模式</b></td><td>全屏展示全部主机实时负载，异常主机置顶，适合挂在副屏</td></tr>
+  <tr><td nowrap>📈 <b>监控告警</b></td><td>CPU / 内存 / 磁盘 / 网络 / 负载 / SSH 延迟 / 月度流量与配额，保存 7 天历史；阈值、离线、流量告警推送 Telegram 或 Webhook；SSH 免安装采集，或一键部署轻量探针 <code>vpscoop-agent</code></td></tr>
+  <tr><td nowrap>🔍 <b>主机详情</b></td><td>进程（结束 / 强杀）、Docker 容器（日志 / 启停）、监听端口与公网暴露、出口 IP 与三网回程、tmux 会话、账单凭证，集中在一个页面</td></tr>
+  <tr><td nowrap>⌨️ <b>在线终端</b></td><td><code>xterm.js</code> + 远程 tmux：跨设备恢复、分屏、只读旁观、滚轮回看与复制；侧栏实时指标；拖入文件直接上传到当前目录</td></tr>
+  <tr><td nowrap>📁 <b>文件管理</b></td><td>原生 SCP 协议：浏览、拖拽上传、下载、新建、重命名、删除、在线编辑文本</td></tr>
+  <tr><td nowrap>🛣️ <b>多入口登录</b></td><td>主地址 + 任意备用入口（IPv6、中转、DDNS、Tailscale…），SSH / SCP / 监控自动竞速并记住最快通道</td></tr>
+  <tr><td nowrap>💰 <b>账单到期</b></td><td>服务商、配置、价格与周期，按币种汇总月度 / 年度支出，到期提醒，PDF / 图片凭证，导出 CSV</td></tr>
+  <tr><td nowrap>🔑 <b>密钥库</b></td><td>生成 Ed25519 / ECDSA / RSA 密钥或导入私钥，一键注入远程主机并验证免密登录</td></tr>
+  <tr><td nowrap>🔗 <b>Tailscale</b></td><td>一键在 VPS 上安装并加入 Tailnet，自动回填 <code>100.x</code> 地址为备用入口</td></tr>
+  <tr><td nowrap>🤖 <b>内置助手</b></td><td><code>Ctrl/⌘ + J</code> 打开运维助手：诊断主机、执行命令、管理主机库；<code>Ctrl/⌘ + K</code> 命令面板搜索一切</td></tr>
+  <tr><td nowrap>🔒 <b>加密与同步</b></td><td>主密钥经 PBKDF2-SHA256 派生 AES-256-GCM 加密全部凭据；<code>.vpscoop</code> 加密备份，WebDAV 云盘同步</td></tr>
+  <tr><td nowrap>♻️ <b>迁移与升级</b></td><td>导入 Termius / OpenSSH Config / CSV / JSON 并自动去重；设置页一键在线升级</td></tr>
+</table>
+
+---
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/host-overview.webp" alt="主机详情" /><p align="center"><sub>主机详情 · 24 小时趋势与配置</sub></p></td>
+    <td width="50%"><img src="docs/screenshots/terminal.webp" alt="终端" /><p align="center"><sub>tmux 终端 · 侧栏实时指标与会话</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/bigscreen.webp" alt="大屏" /><p align="center"><sub>大屏模式 · 异常主机置顶</sub></p></td>
+    <td><img src="docs/screenshots/fleet-cards.webp" alt="卡片视图" /><p align="center"><sub>卡片视图</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/host-processes.webp" alt="进程" /><p align="center"><sub>进程 · 排序、过滤、结束 / 强杀</sub></p></td>
+    <td><img src="docs/screenshots/alerts.webp" alt="告警" /><p align="center"><sub>告警事件与推送规则</sub></p></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/billing.webp" alt="账单" /><p align="center"><sub>账单 · 按币种汇总与到期排序</sub></p></td>
+    <td><img src="docs/screenshots/palette.webp" alt="命令面板" /><p align="center"><sub>命令面板</sub></p></td>
+  </tr>
+</table>
+
+<details>
+<summary>深色主题</summary>
+<br />
+<img src="docs/screenshots/fleet-dark.webp" alt="深色主题" />
+</details>
+
+<sub>截图使用演示数据，主机地址均为文档保留网段。默认浅色主题，可在侧栏底部切换。</sub>
+
+---
 
 ## 桌面客户端
 
-[Releases](https://github.com/Jlan45/VPSCoop/releases/latest) 提供 macOS（Apple Silicon，`.dmg`）、Windows 和 Linux 桌面客户端。客户端可以单独使用本地数据库，也可以连接一台 VPSCoop 服务端作为数据源。连接服务端时主机、告警和历史监控来自服务端，SSH 仍从当前设备直连。
+[Releases](https://github.com/Jlan45/VPSCoop/releases/latest) 提供三个平台的桌面客户端：
 
-单独使用时监控只在客户端打开期间采集，不保存历史也不发送告警；需要长期历史和告警时请部署服务端。
+| 平台 | 文件 |
+| --- | --- |
+| macOS（Apple Silicon） | `VPSCoop-darwin-arm64.dmg` |
+| Windows | `vpscoop-desktop-windows-amd64.exe` |
+| Linux | `vpscoop-desktop-linux-amd64` |
+
+客户端可以**单独使用**本地数据库，也可以**连接一台 VPSCoop 服务端**作为数据源：此时主机、告警和历史监控来自服务端，SSH 仍从当前设备直连。单独使用时监控只在客户端打开期间采集，不保存历史也不发送告警。
 
 > macOS 版本未经公证，首次打开需在「系统设置 → 隐私与安全性」中允许运行。
 
@@ -55,19 +127,9 @@
 
 VPSCoop 使用独立的 `vpscoop` 套接字，不加载个人 tmux 配置，只为自己的会话开启鼠标模式和更长的历史。也可用同一 SSH 账户执行 `tmux -L vpscoop list-sessions`，再使用预览中的 `tmux -L vpscoop attach -t <会话 ID>` 命令接入。重命名只改变显示名称。
 
-## 一键部署（Linux / macOS）
-
-在目标服务器运行（自动下载最新 Release）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Jlan45/VPSCoop/main/scripts/install.sh | bash
-```
-
-Linux（systemd）会自动安装到 `/usr/local/bin/vpscoop` 并启动 `vpscoop.service`，默认监听 `http://localhost:8090`，数据目录 `/var/lib/vpscoop`。
-
 ---
 
-## 从源码编译运行
+## 从源码构建
 
 环境要求：Go `1.22+`（测试使用 `1.26`）、Node.js `20+`。
 
@@ -95,9 +157,9 @@ CGO_ENABLED=0 go build -ldflags="-s -w" -o vpscoop .
 
 ---
 
-## AI 助手集成（MCP Server）
+## AI 接入（MCP）
 
-在支持 MCP 的客户端（Antigravity / Cursor / Claude Desktop 等）中配置：
+`./vpscoop mcp` 是标准 stdio MCP Server，提供 19 个工具（主机增删改查、SSH 执行、SCP 读写、密钥注入、网络测试、Tailscale、账单凭证等），另附 [`skills/vpscoop/SKILL.md`](skills/vpscoop/SKILL.md)。在支持 MCP 的客户端（Cursor / Claude Desktop 等）中配置：
 
 ```json
 {
