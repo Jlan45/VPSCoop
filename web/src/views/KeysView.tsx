@@ -10,6 +10,7 @@ import { cn } from '@/lib/cn';
 import { api } from '../api';
 import type { SSHKey } from '../types';
 import { KeyEditorDialog, type EditorState } from './keys-editor';
+import { copyText } from '@/lib/clipboard';
 
 const installCmd = (k: SSHKey) =>
   `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${k.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`;
@@ -61,9 +62,9 @@ export function KeysView() {
     }
   };
 
-  const copy = (text: string, what: string, description?: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    toast.success(`已复制${what}`, { description });
+  const copy = async (text: string, what: string, description?: string) => {
+    if (await copyText(text)) toast.success(`已复制${what}`, { description });
+    else toast.error('复制失败', { description: '浏览器拒绝访问剪贴板，请手动选择复制' });
   };
 
   return (

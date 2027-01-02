@@ -9,9 +9,10 @@ import {
 import { api } from '../api';
 import type { Host } from '../types';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ops';
+import { Badge, isMac, modKey } from '@/components/ops';
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/cn';
+import { copyText } from '@/lib/clipboard';
 import { ScpFileManager } from './ScpFileManager';
 import { TerminalSidePanel } from './workspace/TerminalSidePanel';
 
@@ -132,6 +133,21 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace",
         theme: TERM_THEME,
         allowProposedApi: true,
+        // tmux mouse mode owns plain drags; Shift (Option on macOS) still selects natively.
+        macOptionClickForcesSelection: true,
+      });
+
+      // With a native selection, the copy shortcut copies instead of sending ^C to the remote.
+      term.attachCustomKeyEventHandler((e) => {
+        if (e.type !== 'keydown' || e.key.toLowerCase() !== 'c' || !(e.ctrlKey || e.metaKey)) return true;
+        if (!term.hasSelection()) return !e.shiftKey;
+        const text = term.getSelection();
+        term.clearSelection();
+        void copyText(text).then((ok) => {
+          if (!ok) toast.error('复制失败', { description: '浏览器拒绝访问剪贴板' });
+        });
+        e.preventDefault();
+        return false;
       });
 
       const fitAddon = new FitAddon();
@@ -154,6 +170,26 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         } catch {
           // ignore malformed OSC 7
         }
+        return true;
+      });
+
+      // tmux forwards a copy-mode selection as OSC 52 ("c;<base64>"). Only writes are honoured:
+      // a remote host must never read the local clipboard, so "?" queries are dropped.
+      const clipDisp = term.parser.registerOscHandler(52, (data) => {
+        const sep = data.indexOf(';');
+        const payload = sep < 0 ? '' : data.slice(sep + 1);
+        if (!payload || payload === '?') return true;
+        let text = '';
+        try {
+          text = new TextDecoder().decode(Uint8Array.from(atob(payload), (c) => c.charCodeAt(0)));
+        } catch {
+          return true;
+        }
+        if (!text) return true;
+        void copyText(text).then((ok) => {
+          if (ok) toast.success('已复制', { description: text.length > 60 ? text.slice(0, 60) + '…' : text });
+          else toast.error('复制失败', { description: `浏览器拒绝访问剪贴板，可按住 ${isMac ? 'Option' : 'Shift'} 拖动选择后按 ${modKey('C')} 复制` });
+        });
         return true;
       });
 
@@ -249,6 +285,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
         window.clearInterval(pingInterval);
         resizeObserver.disconnect();
         oscDisp.dispose();
+        clipDisp.dispose();
         dataDisp.dispose();
         ws.close();
         wsRef.current = null;
@@ -359,7 +396,7 @@ export const TerminalView: React.FC<TerminalViewProps> = ({
           <span className="max-w-48 shrink-0 truncate font-medium text-fg" title={host.name}>{host.name}</span>
           {tmuxId ? (
             <Badge tone="outline" className="font-mono">
-              <span title={`tmux -L vpscoop attach -t ${tmuxId}`}>tmux · {tmuxId.slice(0, 8)}</span>
+              <span title={`tmux -L vpscoop attach -t ${tmuxId}\n滚轮回看历史；拖动选择即复制；按住 ${isMac ? 'Option' : 'Shift'} 拖动为浏览器原生选择`}>tmux · {tmuxId.slice(0, 8)}</span>
             </Badge>
           ) : status === 'connected' ? (
             fallback ? (

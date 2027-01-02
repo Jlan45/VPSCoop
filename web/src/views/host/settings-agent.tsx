@@ -11,6 +11,7 @@ import { FormSection } from '@/components/host-form/FormSection';
 import { useApp } from '@/app/context';
 import { api } from '../../api';
 import type { Host } from '../../types';
+import { copyText } from '@/lib/clipboard';
 
 const URL_KEY = 'vpscoop-agent-server-url';
 
@@ -97,8 +98,11 @@ export function AgentSection({ host }: { host: Host }) {
     }
   };
 
-  const copy = () => {
-    navigator.clipboard?.writeText(oneLiner).catch(() => {});
+  const copy = async () => {
+    if (!(await copyText(oneLiner))) {
+      toast.error('复制失败', { description: '浏览器拒绝访问剪贴板，请手动选择复制' });
+      return;
+    }
     setCopied(true);
     toast.success('已复制安装命令');
     window.setTimeout(() => setCopied(false), 1600);

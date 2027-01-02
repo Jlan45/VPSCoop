@@ -119,13 +119,28 @@ func runTmux(client *ssh.Client, script string) (string, error) {
 const checkTmux = `command -v tmux >/dev/null 2>&1 || { echo '未找到 tmux，请在目标主机安装 tmux 或选择普通 Shell' >&2; exit 1; }
 `
 
+// historyLimit only applies to panes created after it is set, so it is set in the same
+// command that creates the session.
+const historyLimit = " set-option -g history-limit 50000"
+
+// With mouse off, xterm.js turns the wheel into arrow keys (tmux runs on the alternate
+// screen, so the browser has no scrollback) and scrolling cycles shell history instead.
+// Mouse mode lets the wheel scroll tmux's own history. Full-screen programs that do not
+// track the mouse (less, man) still get arrow keys, as they did before. Each option is set
+// separately and may fail: older tmux versions lack some of them and must still attach.
+var tmuxMouseSetup = strings.Join([]string{
+	tmux + " set-option -g mouse on",
+	tmux + ` bind-key -n WheelUpPane if-shell -F '#{||:#{mouse_any_flag},#{pane_in_mode}}' 'send-keys -M' "if-shell -F '#{alternate_on}' 'send-keys -N 3 Up' 'copy-mode -e'"`,
+	tmux + ` bind-key -n WheelDownPane if-shell -F '#{||:#{mouse_any_flag},#{pane_in_mode}}' 'send-keys -M' "if-shell -F '#{alternate_on}' 'send-keys -N 3 Down' ''"`,
+}, " 2>/dev/null\n") + " 2>/dev/null\n:"
+
 func prepareTmux(client *ssh.Client, scope, tab string, opts TerminalOptions, cols, rows int) (string, error) {
 	name := opts.TmuxID
 	if name != "" {
 		if !validTarget(scope, name) {
 			return "", ErrInvalidTmux
 		}
-		_, err := runTmux(client, checkTmux+tmux+" has-session -t ="+name+" || exit 44")
+		_, err := runTmux(client, checkTmux+tmux+" has-session -t ="+name+" || exit 44\n"+tmuxMouseSetup)
 		return name, err
 	}
 	if opts.ReadOnly || tab == "" {
@@ -141,8 +156,8 @@ func createTmuxScript(name string, cols, rows int) string {
 	// Concurrent clients may race to create the same workspace tab.
 	target := " -t =" + name
 	return checkTmux + tmux + " has-session" + target + " 2>/dev/null ||\n" +
-		fmt.Sprintf("%s new-session -d -s %s -x %d -y %d \\; set-option status off", tmux, name, cols, rows) +
-		" ||\n" + tmux + " has-session" + target
+		fmt.Sprintf("%s start-server \\;%s \\; new-session -d -s %s -x %d -y %d \\; set-option status off", tmux, historyLimit, name, cols, rows) +
+		" ||\n" + tmux + " has-session" + target + " || exit 1\n" + tmuxMouseSetup
 }
 
 func parseSessions(output, scope string) []TmuxSession {

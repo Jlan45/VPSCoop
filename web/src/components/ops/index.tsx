@@ -4,6 +4,7 @@ import { cn } from '@/lib/cn';
 import { toast } from '@/components/ui/toaster';
 import type { Host, HostMetrics } from '../../types';
 import { getExpiryInfo } from '../../utils/format';
+import { copyText } from '@/lib/clipboard';
 
 export type Status = 'online' | 'warn' | 'offline' | 'unknown';
 
@@ -154,9 +155,12 @@ export function Copyable({ text, className, children }: { text: string; classNam
   return (
     <button
       type="button"
-      onClick={(e) => {
+      onClick={async (e) => {
         e.stopPropagation();
-        navigator.clipboard?.writeText(text).catch(() => {});
+        if (!(await copyText(text))) {
+          toast.error('复制失败', { description: '浏览器拒绝访问剪贴板，请手动选择复制' });
+          return;
+        }
         setDone(true);
         toast.success('已复制', { description: text.length > 60 ? text.slice(0, 60) + '…' : text });
         setTimeout(() => setDone(false), 1200);

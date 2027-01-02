@@ -103,7 +103,17 @@ func TestTmuxLocalLifecycle(t *testing.T) {
 	defer exec.Command("tmux", "-L", "vpscoop", "kill-session", "-t", "="+id).Run()
 	run(createTmuxScript(id, 80, 24))
 	run(createTmuxScript(id, 80, 24))
-	label := "发布 | 日志 ' #{}"
+	// The wheel must scroll tmux history rather than reach the shell as arrow keys.
+	if got := run(tmux + " show-options -gv mouse"); got != "on" {
+		t.Fatalf("mouse %q", got)
+	}
+	if got := run(tmux + " display-message -p -t =" + id + ": '#{history_limit}'"); got != "50000" {
+		t.Fatalf("history limit %q", got)
+	}
+	if got := run(tmux + " list-keys -T root"); !strings.Contains(got, "alternate_on") {
+		t.Fatalf("wheel binding %q", got)
+	}
+	label :="发布 | 日志 ' #{}"
 	action(TmuxRequest{ID: id, Action: "rename", Label: label})
 	sessions := parseSessions(action(TmuxRequest{Action: "list"}), scope)
 	if len(sessions) != 1 || sessions[0].Label != label {

@@ -64,6 +64,7 @@
 - **严禁**：`zinc-*`/`emerald-*` 等原始色阶、十六进制任意色值、`white/[..]`、渐变、`backdrop-blur`、发光阴影、`rounded-2xl/3xl`，以及任何 `html.light .xxx` 覆写规则。
 - 颜色只表达状态（在线/告警/离线、阈值、到期），其余一律中性；每个视图最多一个白色主按钮（`variant="primary"`）。
 - 组件优先复用 `components/ui`（Button/Dialog/Tabs/Field/Input/Select/Callout）与 `components/ops`（表格 Th/Td、Meter、StatusDot、图表）；数据与导航统一走 `useApp()`，视图内不要各自拉主机列表或开标签页。
+- 复制到剪贴板一律用 `copyText()`（[web/src/lib/clipboard.ts](web/src/lib/clipboard.ts)）并按返回值提示成功或失败：局域网 HTTP 访问时 `navigator.clipboard` 不存在，直接调用会静默失败。
 - 破坏性操作必须 `await confirm({ ..., destructive: true })`，禁止 `window.confirm/alert`；瞬时反馈用 `toast`，需要阅读的错误用 `<Callout tone="danger">` 留在页面上。
 - 密集排版：正文 13px、次要 `text-xs`、表格数字 `tabular-nums`、IP/路径/命令 `font-mono`；行内操作悬停显示。
 - 快捷键标签用 `modKey('K')`（macOS 显示 ⌘，其他平台 Ctrl+）；终端内 Ctrl+K/J 属于 shell，不要拦截。

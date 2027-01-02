@@ -9,6 +9,7 @@ import { Field } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui/toaster';
 import { cn } from '@/lib/cn';
+import { copyText } from '@/lib/clipboard';
 
 export const controlCls =
   'w-full min-w-0 rounded-md border border-border bg-field px-2.5 text-[13px] text-fg outline-none transition-colors placeholder:text-fg-subtle hover:border-border-strong focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/20 disabled:opacity-50';
@@ -25,9 +26,9 @@ const ALGORITHMS = [
 
 export type EditorState = { mode: 'create'; generate?: boolean } | { mode: 'edit'; key: SSHKey } | null;
 
-function copy(text: string, what: string) {
-  navigator.clipboard?.writeText(text).catch(() => {});
-  toast.success(`已复制${what}`);
+async function copy(text: string, what: string) {
+  if (await copyText(text)) toast.success(`已复制${what}`);
+  else toast.error('复制失败', { description: '浏览器拒绝访问剪贴板，请手动选择复制' });
 }
 
 /** Create (import or generate) or edit a vault key, including its private key and passphrase. */

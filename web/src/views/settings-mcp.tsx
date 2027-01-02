@@ -7,10 +7,11 @@ import { toast } from '@/components/ui/toaster';
 import { Badge } from '@/components/ops';
 import { api } from '../api';
 import { SectionHead } from './settings-layout';
+import { copyText } from '@/lib/clipboard';
 
-function copy(text: string, what: string) {
-  navigator.clipboard?.writeText(text).catch(() => {});
-  toast.success(`已复制${what}`);
+async function copy(text: string, what: string) {
+  if (await copyText(text)) toast.success(`已复制${what}`);
+  else toast.error('复制失败', { description: '浏览器拒绝访问剪贴板，请手动选择复制' });
 }
 
 function Block({ label, extra, children }: { label: React.ReactNode; extra?: React.ReactNode; children: React.ReactNode }) {
