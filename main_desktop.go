@@ -68,7 +68,8 @@ func main() {
 		MinWidth:  960,
 		MinHeight: 640,
 		Mac: &mac.Options{
-			TitleBar: mac.TitleBarHiddenInset(),
+			// Standard-height hidden title bar: the traffic lights sit in the sidebar's top strip.
+			TitleBar: mac.TitleBarHidden(),
 		},
 		AssetServer: &assetserver.Options{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

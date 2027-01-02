@@ -79,26 +79,13 @@ export function Shell() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-app text-fg antialiased">
-      {isMacDesktop && (
-        <div
-          onMouseDown={(e) => {
-            if (e.button !== 0) return;
-            (window as any).webkit?.messageHandlers?.external?.postMessage?.('drag');
-          }}
-          className="flex h-9 w-full shrink-0 items-center border-b border-border bg-surface pr-4 pl-20 text-[11px] font-medium text-fg-subtle select-none"
-          style={{ '--wails-draggable': 'drag', WebkitAppRegion: 'drag' } as React.CSSProperties}
-        >
-          VPSCoop
-        </div>
-      )}
-
       <div className="flex min-h-0 flex-1">
         {mobileNav && <div className="fixed inset-0 z-40 bg-black/60 md:hidden" onClick={() => setMobileNav(false)} />}
-        <Sidebar className={cn(mobileNav ? 'fixed inset-y-0 left-0 z-50 flex' : 'hidden md:flex')} />
+        <Sidebar macTitleBar={isMacDesktop} className={cn(mobileNav ? 'fixed inset-y-0 left-0 z-50 flex' : 'hidden md:flex')} />
 
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Tab bar */}
-          <header className="flex h-10 shrink-0 items-stretch border-b border-border bg-surface">
+          <header className="flex h-10 shrink-0 items-stretch border-b border-border bg-surface" onMouseDown={isMacDesktop ? dragWindow : undefined}>
             <button className="flex w-10 shrink-0 items-center justify-center border-r border-border text-fg-muted md:hidden" onClick={() => setMobileNav(true)} aria-label="菜单">
               <Menu className="size-4" />
             </button>
@@ -238,7 +225,13 @@ function WorkspacePane({ tab, active }: { tab: WorkspaceTab; active: boolean }) 
 
 /* ---------------- Sidebar ---------------- */
 
-function Sidebar({ className }: { className?: string }) {
+/** Frameless macOS window: empty chrome drags the window (the page is served over HTTP, so no Wails runtime JS). */
+function dragWindow(e: React.MouseEvent) {
+  if (e.button !== 0 || (e.target as HTMLElement).closest('button, a, input, textarea, select, [role="tab"]')) return;
+  (window as any).webkit?.messageHandlers?.external?.postMessage?.('drag');
+}
+
+function Sidebar({ className, macTitleBar }: { className?: string; macTitleBar?: boolean }) {
   const app = useApp();
   const { nav, hosts, metrics, activeTabId } = app;
   const home = activeTabId === 'main';
@@ -272,7 +265,9 @@ function Sidebar({ className }: { className?: string }) {
 
   return (
     <aside className={cn('w-56 shrink-0 flex-col border-r border-border bg-surface', className)}>
-      <div className="flex h-12 items-center gap-2 px-4">
+      {/* macOS: the traffic lights float over this strip, which also drags the window. */}
+      {macTitleBar && <div className="h-7 shrink-0 select-none" onMouseDown={dragWindow} />}
+      <div className={cn('flex h-12 items-center gap-2 px-4', macTitleBar && 'h-10 select-none')} onMouseDown={macTitleBar ? dragWindow : undefined}>
         <span className="flex size-6 items-center justify-center rounded bg-primary font-mono text-[11px] font-bold text-primary-fg">V</span>
         <span className="text-[13px] font-semibold">VPSCoop</span>
         {app.auth.remoteMode && <Badge tone="info" className="ml-auto">远程</Badge>}
