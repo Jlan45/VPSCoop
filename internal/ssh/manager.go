@@ -257,11 +257,7 @@ func (mgr *Manager) getOrCreate(sessionID string, host store.HostWithSecrets, co
 	}
 
 	if tmuxID != "" {
-		command := tmux + " attach-session"
-		if opts.ReadOnly {
-			command += " -r"
-		}
-		err = session.Start(command + " -t =" + tmuxID)
+		err = session.Start(attachCommand(tmuxID, opts.ReadOnly))
 	} else {
 		err = session.Shell()
 	}

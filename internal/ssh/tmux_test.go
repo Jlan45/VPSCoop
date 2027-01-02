@@ -67,6 +67,16 @@ func TestTmuxAllowlist(t *testing.T) {
 	}
 }
 
+func TestAttachCommandQuotesTarget(t *testing.T) {
+	id := scopedName(terminalScope(testHost(), ""), "demo")
+	if got, want := attachCommand(id, false), tmux+" attach-session -t '="+id+"'"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := attachCommand(id, true); !strings.Contains(got, " -r -t '=") {
+		t.Fatalf("read-only attach %q", got)
+	}
+}
+
 func TestTmuxLocalLifecycle(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux not installed")
@@ -113,7 +123,7 @@ func TestTmuxLocalLifecycle(t *testing.T) {
 	if got := run(tmux + " list-keys -T root"); !strings.Contains(got, "alternate_on") {
 		t.Fatalf("wheel binding %q", got)
 	}
-	label :="发布 | 日志 ' #{}"
+	label := "发布 | 日志 ' #{}"
 	action(TmuxRequest{ID: id, Action: "rename", Label: label})
 	sessions := parseSessions(action(TmuxRequest{Action: "list"}), scope)
 	if len(sessions) != 1 || sessions[0].Label != label {

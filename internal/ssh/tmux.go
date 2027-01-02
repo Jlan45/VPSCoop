@@ -151,6 +151,16 @@ func prepareTmux(client *ssh.Client, scope, tab string, opts TerminalOptions, co
 	return name, err
 }
 
+// attachCommand runs in the user's login shell, not sh: zsh expands a leading "=" in
+// "=name" to the path of a command called name, so the exact-match target is quoted.
+func attachCommand(name string, readOnly bool) string {
+	command := tmux + " attach-session"
+	if readOnly {
+		command += " -r"
+	}
+	return command + " -t '=" + name + "'"
+}
+
 func createTmuxScript(name string, cols, rows int) string {
 	// Detached creation lets us detect startup errors before starting the PTY.
 	// Concurrent clients may race to create the same workspace tab.
